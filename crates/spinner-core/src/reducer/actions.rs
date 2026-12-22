@@ -1,0 +1,216 @@
+use crate::keybindings::{BindableAction, KeySpec};
+use crate::model::{
+    Album, ApiError, Artist, CursorPage, Episode, Page, PlayRequest, PlayableItem, PlaybackState,
+    PlaylistSummary, QueueState, RepeatMode, SearchResults, Show, Track,
+};
+use crate::state::{ActiveView, AuthStatus, DetectedOrientation, PersistedSettings, SoloistStatus};
+
+#[derive(Debug, Clone)]
+pub enum Action {
+    Quit,
+    Tick {
+        elapsed_ms: u64,
+    },
+    Resize {
+        width: u16,
+        height: u16,
+    },
+    SwitchView(ActiveView),
+    FocusLeft,
+    FocusRight,
+    FocusNextPane,
+    FocusPrevPane,
+    FocusPane(usize),
+    EnterSearch,
+    ExitSearch,
+    SearchChar(char),
+    SearchBackspace,
+    SearchSubmit,
+    MoveUp,
+    MoveDown,
+    PageUp,
+    PageDown,
+    PlaySelected,
+    ClickPaneRow {
+        pane_index: usize,
+        row_index: usize,
+        now_ms: u64,
+    },
+    ScrollPane {
+        pane_index: usize,
+        delta: isize,
+    },
+    ScrollModal(i16),
+    TogglePlayPause,
+    Play,
+    Pause,
+    Stop,
+    NextTrack,
+    PrevTrack,
+    SeekTo(u64),
+    SeekRelative(i64),
+    SetVolume(u8),
+    AdjustVolume(i8),
+    ToggleShuffle,
+    SetShuffle(bool),
+    CycleRepeat,
+    ToggleRepeatContext,
+    ToggleRepeatTrack,
+    SetRepeat(RepeatMode),
+    AddSelectedToQueue,
+    DequeueSelected,
+    RefreshQueue,
+    CycleTheme,
+    PrevTheme,
+    CycleRecordStyle,
+    PrevRecordStyle,
+    NextRecordStyle,
+    ToggleAnimations,
+    ToggleHelp,
+    ToggleItemInfo,
+    OrientationDetected(DetectedOrientation),
+    SettingAdjust(i8),
+    SettingActivate,
+    StartRebind(BindableAction),
+    ApplyRebind(KeySpec),
+    CancelRebind,
+    ResetSingleBinding,
+    ResetAllSettings,
+    OpenSpotify,
+    OpenNowPlayingSpotify,
+    StartLogin,
+    CancelLogin,
+    ClearBanner,
+    AuthResolved(AuthStatus),
+    LikedTracksLoaded {
+        page: Page<Track>,
+        append: bool,
+    },
+    PlaylistsLoaded {
+        page: Page<PlaylistSummary>,
+        append: bool,
+    },
+    PlaylistItemsLoaded {
+        playlist_id: String,
+        page: Page<PlayableItem>,
+        append: bool,
+    },
+    PlaylistEditorialUnavailable {
+        playlist_id: String,
+    },
+    FollowedArtistsLoaded {
+        page: CursorPage<Artist>,
+        append: bool,
+    },
+    ArtistAlbumsLoaded {
+        artist_id: String,
+        page: Page<Album>,
+        append: bool,
+    },
+    AlbumTracksLoaded {
+        album_id: String,
+        page: Page<Track>,
+        append: bool,
+    },
+    SavedShowsLoaded {
+        page: Page<Show>,
+        append: bool,
+    },
+    ShowEpisodesLoaded {
+        show_id: String,
+        page: Page<Episode>,
+        append: bool,
+    },
+    QueueLoaded(QueueState),
+    QueuedItem(String),
+    SearchResultsLoaded {
+        seq: u64,
+        results: Box<SearchResults>,
+    },
+    SearchDrillLoaded {
+        seq: u64,
+        title: String,
+        context_uri: Option<String>,
+        items: Vec<PlayableItem>,
+    },
+    SearchDrillEditorialUnavailable {
+        seq: u64,
+    },
+    PlaybackUpdated(Box<PlaybackState>),
+    SoloistStatusUpdated(SoloistStatus),
+    ErrorOccurred(ApiError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    LoadLikedTracks {
+        offset: u32,
+        limit: u32,
+    },
+    LoadPlaylists {
+        offset: u32,
+        limit: u32,
+    },
+    LoadPlaylistItems {
+        playlist_id: String,
+        offset: u32,
+        limit: u32,
+    },
+    LoadFollowedArtists {
+        after: Option<String>,
+        limit: u32,
+    },
+    LoadArtistAlbums {
+        artist_id: String,
+        offset: u32,
+        limit: u32,
+    },
+    LoadAlbumTracks {
+        album_id: String,
+        offset: u32,
+        limit: u32,
+    },
+    LoadSavedShows {
+        offset: u32,
+        limit: u32,
+    },
+    LoadShowEpisodes {
+        show_id: String,
+        offset: u32,
+        limit: u32,
+    },
+    LoadQueue,
+    AddToQueue(String),
+    RunSearch {
+        seq: u64,
+        query: String,
+    },
+    LoadSearchDrill {
+        seq: u64,
+        kind: SearchDrillKind,
+        id: String,
+        uri: String,
+        title: String,
+    },
+    Play(PlayRequest),
+    Pause,
+    Resume,
+    Seek(u64),
+    SetVolume(u8),
+    SetShuffle(bool),
+    SetRepeat(RepeatMode),
+    SkipNext,
+    PersistSettings(Box<PersistedSettings>),
+    OpenUrl(String),
+    StartLogin,
+    CancelLogin,
+    ClearClientCaches,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchDrillKind {
+    Artist,
+    Album,
+    Playlist,
+    Show,
+}

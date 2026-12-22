@@ -1,0 +1,9 @@
+pub mod app;
+pub mod cli;
+pub mod commands;
+pub mod media_controls;
+pub mod platform;
+pub mod soloist;
+pub mod spotify;
+pub mod store;
+pub mod ui;

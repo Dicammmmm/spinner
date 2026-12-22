@@ -1,0 +1,6 @@
+cognitive-complexity-threshold = 10
+too-many-arguments-threshold = 3
+too-many-lines-threshold = 40
+max-struct-bools = 3
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true

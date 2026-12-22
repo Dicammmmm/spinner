@@ -1,0 +1,34 @@
+[package]
+name = "spinner-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+secrecy.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+wildcard_imports = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+cast_precision_loss = "deny"
+float_cmp = "deny"
+cognitive_complexity = "warn"
+too_many_arguments = "warn"
+too_many_lines = "warn"
+clone_on_ref_ptr = "warn"
+wildcard_enum_match_arm = "warn"
+struct_excessive_bools = "warn"
