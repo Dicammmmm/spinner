@@ -127,14 +127,6 @@ fn wide_layout_renders_four_column_table_and_queue_side_pane() {
     assert_eq!(hit.column_headers.len(), 4);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "wide 160x40 end-to-end layout assertions"
-)]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "sequential layout assertions on rendered terminal buffer"
-)]
 #[test]
 fn wide_layout_spreads_three_zone_now_playing_swaps_header_and_pads_panes() {
     let track = sample_track(("Alpha", "First Album", "Synthwave"), 191_000);
@@ -175,8 +167,12 @@ fn wide_layout_spreads_three_zone_now_playing_swaps_header_and_pads_panes() {
         .draw(|f| hit = spinner_tui::ui::draw(f, &state))
         .expect("draw");
     let text = buffer_text(&terminal);
-    let lines: Vec<&str> = text.lines().collect();
+    assert_wide_header(&text, &hit);
+    assert_wide_now_playing(&text, &hit);
+}
 
+fn assert_wide_header(text: &str, hit: &spinner_tui::ui::hitmap::HitMap) {
+    let lines: Vec<&str> = text.lines().collect();
     let top_status_row = lines[1];
     assert!(top_status_row.contains("Liked"));
     assert!(top_status_row.contains("spinner-pc"));
@@ -187,7 +183,9 @@ fn wide_layout_spreads_three_zone_now_playing_swaps_header_and_pads_panes() {
         hit.search_bar.y > hit.tabs[0].y,
         "Search bar must sit below tabs"
     );
+}
 
+fn assert_wide_now_playing(text: &str, hit: &spinner_tui::ui::hitmap::HitMap) {
     assert!(hit.progress_bar.width > 36);
     assert!(hit.volume_bar.x > 120);
     assert!(hit.btn_like.width > 0);
