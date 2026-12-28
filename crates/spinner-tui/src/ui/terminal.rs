@@ -19,7 +19,14 @@ impl TerminalGuard {
             default_hook(info);
         }));
 
+        #[cfg(windows)]
+        {
+            crate::platform::windows_console::init_console_vt_and_utf8();
+            crate::platform::windows_console::set_process_app_user_model_id();
+        }
         let terminal = ratatui::init();
+        // Best-effort OSC 0 terminal title update for conhost and Windows Terminal.
+        let _ = std::io::Write::write_all(&mut stdout(), b"\x1b]0;spinner\x07");
         if enable_mouse {
             execute!(stdout(), EnableMouseCapture, EnableBracketedPaste)?;
         } else {

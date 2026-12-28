@@ -1,10 +1,30 @@
 # spinner
 
-A lightweight, standalone Spotify terminal client (TUI) written in **Rust (Edition 2024)** using Spotify's official Web API (PKCE) and a managed local [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) playback sidecar, with native **Windows Media Controls (SMTC)** integration.
+**Spotify in your terminal — standalone audio, minimal memory, zero browser or desktop app required.**
+
+`spinner` is a lightweight, keyboard-first Spotify terminal client (TUI) written in **Rust (Edition 2024)**. It combines Spotify's official Web API (PKCE) with a managed local [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) playback sidecar, native **Windows Media Controls (SMTC)**, and a standalone taskbar-pinnable Windows launcher.
+
+## Why `spinner`?
+
+- **Standalone audio, tiny footprint:** Plays directly through official Spotify Soloist with no Electron desktop app or browser running in the background. In a local Windows 11 10-second live snapshot (`scripts/benchmark-baseline.ps1`, 12 logical cores), `spinner + soloist` used **85.7 MB** avg private RAM (**154.7 MB** working set, 3 processes) vs. **651.8 MB** avg private RAM (**920.2 MB** working set, 7 processes) for Spotify Desktop — **~7.6× less private memory**.
+- **Built for speed and keyboard flow:** Instant 5-tab split-pane workspace (`Liked`, `Playlists`, `Artists`, `Podcasts`, `Settings`) with **sortable 4-column track tables** (`Track │ Album │ Artist │ Length` with click-to-sort A–Z / Longest–Shortest), a **focusable, spacious interactive Queue side/bottom pane** (`u`) live-synced from Soloist's native WebSocket stream, Like (`f`) & Add-to-Playlist (`A`), smooth circular marquee scrolling, and live multi-type search (`/`).
+- **Direct playback & scoped shuffle:** Press `Enter` / double-click on any Artist, Album, or Playlist (or click `[▶ Play]` / `[⇄ Shuffle]` in the pane header) to start playback immediately. Pressing `s` shuffles the focused context with strict `SetShuffle → Play` ordering and preserved context scoping.
+- **Responsive on horizontal and vertical monitors:** Symmetric Spotify-style 3-zone Now Playing bar on wide/fullscreen terminals, automatically stacking into 3 centered rows (Metadata + `♥`, Centered Controls + Volume, Centered Proportional Timeline) on narrow/vertical displays, with active playback device display in the top status bar and a clean `[?] Help` footer.
+- **Native Windows integration:** Bidirectional SMTC (hardware media keys, Bluetooth headsets, Lock Screen, `Win+A` flyout) plus a standalone Start Menu shortcut (`spinner shortcut install`, stamped with Win32 `AppUserModelID`) so `spinner` runs separately from Windows Terminal and pins cleanly to your taskbar.
+- **Customizable & local-only:** 30 bundled themes, customizable keybindings, independent turntable & circular marquee toggles, zero telemetry, and OS keyring credential storage.
+
+### Local Footprint Baseline (Windows 11, 10s Live Snapshot)
+
+Captured with `powershell -File scripts/benchmark-baseline.ps1 -SampleSeconds 10 -Label live` on `Windows NT 10.0.26300.0` (12 logical CPU cores; single-run snapshot):
+
+| App | Procs | Avg Private (MB) | Peak Private (MB) | Avg Working Set (MB) | Avg CPU (%) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Spotify Desktop | 7 | 651.8 | 651.9 | 920.2 | 0.00 |
+| `spinner` + `soloist` | 3 | 85.7 | 85.7 | 154.7 | 0.08 |
 
 ## Install (Windows)
 
-Run one command in PowerShell to install the latest release (verifies SHA-256 checksum and adds `spinner` to your user `PATH`):
+Run one command in PowerShell to install the latest release (verifies SHA-256 checksum, adds `spinner` to your user `PATH`, installs the Start Menu shortcut with custom icon, and keeps `spinner` pinnable to your taskbar):
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/dicammmmm/spinner/releases/latest/download/install.ps1 | iex"
@@ -15,6 +35,8 @@ Or in an interactive PowerShell session:
 ```powershell
 irm https://github.com/dicammmmm/spinner/releases/latest/download/install.ps1 | iex
 ```
+
+*(Set `$env:SPINNER_NO_SHORTCUT=1` to skip creating the Start Menu shortcut.)*
 
 To build from source with Rust instead:
 
@@ -40,6 +62,14 @@ spinner setup
 # Re-authenticate 6-month OAuth login (alias: `spinner login`)
 spinner setup --reauth
 
+# Install or remove the Windows Start Menu shortcut (defaults to Windows Terminal; use --host conhost for standalone conhost)
+spinner shortcut install
+spinner shortcut remove
+
+# Check for or install the latest spinner release from GitHub Releases
+spinner update --check
+spinner update
+
 # Run 7 ordered diagnostics (keyring, config, OAuth, API quota, devices, TTY/SMTC, Soloist)
 spinner doctor
 
@@ -57,29 +87,33 @@ spinner logout --all
 ```
 
 ### Controls
-*(All action keys below can be customized and persisted in `[6] Settings` → `Keybindings`.)*
+*(All action keys below can be customized and persisted in `[5] Settings` → `Keybindings`.)*
 
 | Key | Action |
 | :--- | :--- |
-| `[1]`–`[6]` | Switch tabs: Liked, Playlists, Artists, Podcasts, Queue, Settings |
-| `h` / `l` or `←` / `→` / `Tab` | Switch split pane focus (auto-switches horizontal vs. vertical by monitor orientation) |
+| `[1]`–`[5]` | Switch tabs: Liked, Playlists, Artists, Podcasts, Settings |
+| `h` / `l` or `←` / `→` / `Tab` | Switch split pane & interactive Queue pane focus |
 | `j` / `k` or `↑` / `↓` | Move selection (`PgUp` / `PgDn` jump 10) |
-| `Enter` / double-click | Play selected track/episode, drill in, or rebind key in Settings |
-| `Space` | Play / Pause |
-| `n` / `p` | Next / Previous item in active playback context |
+| Click column header | Sort `Track`, `Album`, `Artist` (`A–Z ↔ Z–A`) or `Length` (`Longest ↔ Shortest`) |
+| `Enter` / double-click | Play selected track, playlist, artist, or album directly (or rebind key in Settings) |
+| `Space` | Play / Pause (starts playing focused Artist/Album/Playlist when idle) |
+| `f` | Like / Unlike selected track (falls back to Now Playing; or click `♥` in Now Playing) |
+| `A` | Open searchable Add-to-Playlist modal for selected/playing track |
+| `n` / `p` | Next / Previous item (delegates to Soloist when context/queue/shuffle is active) |
 | `,` / `.` | Seek -15s / +15s (tracks & podcasts when seekable; also clickable in Now Playing) |
 | `q` / `Q` | Add selected item to queue / Local soft-dequeue (auto-skip) |
-| `s` | Toggle shuffle |
+| `u` | Toggle Queue side/bottom pane (persisted to `config.toml`) |
+| `s` | Context-aware shuffle: shuffles focused Artist/Album/Playlist, or toggles global shuffle |
 | `r` / `R` | Repeat playlist (context) / Repeat selected track |
 | `/` | Live multi-type search (`Esc` exits search mode) |
-| `+` / `-` | Volume up / down (or click/scroll the volume meter) |
+| `+` / `-` | Volume up / down in 5% half-steps (or click/scroll the 10-cell volume meter) |
 | `t` | Cycle 30 bundled themes (persisted to `config.toml`) |
 | `[` / `]` | Previous / Next record style incl. `Hidden` (persisted to `config.toml`) |
 | `a` | Toggle animations / freeze spinning record (persisted to `config.toml`) |
-| `i` | Item info modal (full untruncated metadata) |
+| `i` | Item info modal (rich untruncated metadata + live playback state, scrollable) |
 | `o` / `O` | Open selected item / Now Playing item on Spotify (`OPEN SPOTIFY`) |
 | `L` | Start / retry Spotify PKCE sign-in |
-| `?` | Toggle help overlay |
+| `?` | Toggle scrollable help overlay |
 | `Ctrl+Q` / `Ctrl+C` | Quit and reap managed `soloist.exe` |
 
 ### Windows Media Controls (SMTC)
@@ -108,4 +142,4 @@ While `spinner`'s source code is licensed under `0BSD` (see `LICENSE`), your use
 - **How to disconnect and delete your data:** Run `spinner logout` at any time (with a default-`Cancel` confirmation prompt, or `--yes` for scripts) to immediately delete all locally stored tokens, keys, and temporary caches (well within Spotify's 5-day deletion requirement). To revoke OAuth access on Spotify's servers, remove your Personal app under **Account → Security and privacy → Manage apps** at <https://www.spotify.com/account/apps/>.
 
 ### Terminal UI Notes
-- **Pure-text TUI (`v0.0.1`):** Because terminal screen real estate is limited, `spinner` omits album cover artwork in `v0.0.1` (consistent with Spotify's Design Guidelines limited-screen-real-estate concession) and displays plain-text `Spotify` attribution alongside `OPEN SPOTIFY` link-backs, `[E]` explicit badges, ±15s podcast seek controls, and untruncated metadata via the Item Info (`i`) modal.
+- **Pure-text TUI (`v0.0.1` / `v0.0.2`):** Because terminal screen real estate is limited, `spinner` omits album cover artwork (consistent with Spotify's Design Guidelines limited-screen-real-estate concession) and displays plain-text `Spotify` attribution alongside `OPEN SPOTIFY` link-backs, `[E]` explicit badges, ±15s seek controls, and untruncated metadata via the Item Info (`i`) modal.

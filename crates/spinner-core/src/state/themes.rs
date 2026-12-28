@@ -1,3 +1,5 @@
+use crate::state::display_opts::{cycle_slice_next, cycle_slice_prev};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ThemeKind {
     #[default]
@@ -68,13 +70,11 @@ impl ThemeKind {
     ];
 
     pub fn next(self) -> Self {
-        let idx = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
+        cycle_slice_next(&Self::ALL, self)
     }
 
     pub fn prev(self) -> Self {
-        let idx = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
-        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+        cycle_slice_prev(&Self::ALL, self)
     }
 
     pub fn config_id(self) -> &'static str {
@@ -178,6 +178,7 @@ impl ThemeKind {
             "vscode-plus" | "vscode" | "vscode+" | "vs-code-plus" => Self::VscodePlus,
             "xcode" => Self::Xcode,
             "mono" | "monochrome" => Self::Mono,
+            // Default unrecognized theme names to Default.
             _ => Self::Default,
         }
     }

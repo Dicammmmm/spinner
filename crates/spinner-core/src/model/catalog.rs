@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::entities::{ArtistRef, CopyrightNotice, resolve_external_url};
+use crate::model::entities::{ArtistRef, CopyrightNotice, UNKNOWN_ARTIST, resolve_external_url};
+
+const EP_MIN_TRACKS: u32 = 4;
+const EP_MAX_TRACKS: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +29,7 @@ impl AlbumGroup {
             "single" => Self::Single,
             "compilation" => Self::Compilation,
             "appears_on" => Self::AppearsOn,
+            // Default unknown API album group strings to Album.
             _ => Self::Album,
         }
     }
@@ -33,7 +37,7 @@ impl AlbumGroup {
     pub fn display_badge(self, total_tracks: u32) -> &'static str {
         match self {
             Self::Album => "Album",
-            Self::Single if (4..=6).contains(&total_tracks) => "EP",
+            Self::Single if (EP_MIN_TRACKS..=EP_MAX_TRACKS).contains(&total_tracks) => "EP",
             Self::Single => "Single",
             Self::Compilation => "Comp",
             Self::AppearsOn => "Appears",
@@ -61,7 +65,7 @@ pub struct Album {
 impl Album {
     pub fn artist_display(&self) -> String {
         if self.artists.is_empty() {
-            "Unknown Artist".to_string()
+            UNKNOWN_ARTIST.to_string()
         } else {
             self.artists
                 .iter()

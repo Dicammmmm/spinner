@@ -2,6 +2,10 @@ use crate::model::{ApiError, QuotaBucket};
 use crate::reducer::{Effect, ReducerCtx};
 use crate::state::{AuthStatus, Banner, LoadPhase, PlaylistDetail};
 
+pub(crate) const PAGE_LIMIT_DEFAULT: u32 = 50;
+pub(crate) const PLAYLIST_PAGE_LIMIT: u32 = 100;
+pub(crate) const ARTIST_ALBUMS_PAGE_LIMIT: u32 = 10;
+
 pub fn request_playlist_items(ctx: &mut ReducerCtx<'_>, playlist_id: &str, offset: u32) {
     if offset == 0 {
         ctx.state
@@ -14,7 +18,7 @@ pub fn request_playlist_items(ctx: &mut ReducerCtx<'_>, playlist_id: &str, offse
     ctx.effects.push(Effect::LoadPlaylistItems {
         playlist_id: playlist_id.to_string(),
         offset,
-        limit: 100,
+        limit: PLAYLIST_PAGE_LIMIT,
     });
 }
 
@@ -27,7 +31,7 @@ pub fn request_artist_albums(ctx: &mut ReducerCtx<'_>, artist_id: &str, offset: 
     ctx.effects.push(Effect::LoadArtistAlbums {
         artist_id: artist_id.to_string(),
         offset,
-        limit: 10,
+        limit: ARTIST_ALBUMS_PAGE_LIMIT,
     });
 }
 
@@ -40,7 +44,7 @@ pub fn request_album_tracks(ctx: &mut ReducerCtx<'_>, album_id: &str, offset: u3
     ctx.effects.push(Effect::LoadAlbumTracks {
         album_id: album_id.to_string(),
         offset,
-        limit: 50,
+        limit: PAGE_LIMIT_DEFAULT,
     });
 }
 
@@ -53,16 +57,18 @@ pub fn request_show_episodes(ctx: &mut ReducerCtx<'_>, show_id: &str, offset: u3
     ctx.effects.push(Effect::LoadShowEpisodes {
         show_id: show_id.to_string(),
         offset,
-        limit: 50,
+        limit: PAGE_LIMIT_DEFAULT,
     });
 }
 
 fn reset_loading_phases(ctx: &mut ReducerCtx<'_>) {
-    let settle = |p: &mut LoadPhase| {
-        if *p == LoadPhase::Loading {
-            *p = LoadPhase::Idle;
-        } else if *p == LoadPhase::LoadingMore {
-            *p = LoadPhase::Loaded;
+    let settle = |phase: &mut LoadPhase| {
+        if *phase == LoadPhase::Loading {
+            *phase = LoadPhase::Idle;
+        } else if *phase == LoadPhase::LoadingMore {
+            *phase = LoadPhase::Loaded;
+        } else {
+            // Idle and Loaded phases remain unchanged on error.
         }
     };
     settle(&mut ctx.state.liked_phase);
@@ -116,6 +122,7 @@ fn quota_fields(err: &ApiError) -> (Option<QuotaBucket>, Option<u64>) {
         | ApiError::AuthDenied(_)
         | ApiError::Unauthorized
         | ApiError::PremiumRequired
+        | ApiError::InsufficientScope(_)
         | ApiError::Forbidden(_)
         | ApiError::EditorialPlaylistUnavailable
         | ApiError::NotFound

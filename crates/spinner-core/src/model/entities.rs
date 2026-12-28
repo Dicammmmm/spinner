@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) const UNKNOWN_ARTIST: &str = "Unknown Artist";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyrightNotice {
     pub kind: String,
@@ -28,6 +30,7 @@ pub struct Track {
     pub artists: Vec<ArtistRef>,
     pub album: AlbumRef,
     pub duration_ms: u64,
+    // Kept as `explicit` for Spotify/Soloist serialized schema compatibility.
     #[serde(default)]
     pub explicit: bool,
     #[serde(default)]
@@ -37,7 +40,7 @@ pub struct Track {
 impl Track {
     pub fn artist_display(&self) -> String {
         if self.artists.is_empty() {
-            "Unknown Artist".to_string()
+            UNKNOWN_ARTIST.to_string()
         } else {
             self.artists
                 .iter()
@@ -59,6 +62,7 @@ pub struct PlaylistSummary {
     pub name: String,
     pub owner_name: String,
     pub items_total: u32,
+    // Kept as `collaborative`/`public` for serialized Spotify schema compatibility.
     pub collaborative: bool,
     pub public: Option<bool>,
     #[serde(default)]
@@ -77,6 +81,7 @@ impl PlaylistSummary {
     }
 }
 
+// Kept as `fully_played` for serialized Spotify schema compatibility.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumePoint {
     pub fully_played: bool,
@@ -93,6 +98,7 @@ pub struct Episode {
     pub duration_ms: u64,
     pub release_date: String,
     pub resume_point: Option<ResumePoint>,
+    // Kept as `explicit` for Spotify/Soloist serialized schema compatibility.
     #[serde(default)]
     pub explicit: bool,
     #[serde(default)]

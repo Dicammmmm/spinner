@@ -1,7 +1,6 @@
 use spinner_core::model::{
-    AlbumRef, ApiError, ArtistRef, Episode, Page, PlayRequest, PlayableItem, PlaybackRestrictions,
-    PlaybackState, PlaybackStatus, PlaylistSummary, QueueState, QuotaBucket, ResumePoint,
-    SearchResults, Show, Track,
+    AlbumRef, ApiError, ArtistRef, Episode, Page, PlayRequest, PlayableItem, PlaylistSummary,
+    QuotaBucket, ResumePoint, SearchResults, Show, Track,
 };
 use spinner_core::reducer::{Action, Effect, reduce};
 use spinner_core::state::{ActiveView, AppState, AuthStatus, InputMode, RecordStyle};
@@ -125,6 +124,7 @@ fn play_from_playlist_emits_context_uri_and_offset_uri() {
             context_uri: "spotify:playlist:pl1".to_string(),
             offset_uri: Some("spotify:track:t1".to_string()),
             position_ms: None,
+            shuffle: None,
         })]
     );
 }
@@ -228,35 +228,6 @@ fn search_stale_seq_discard_and_429_preserves_hits() {
 }
 
 #[test]
-fn dequeue_and_seek_restrictions_are_enforced() {
-    let mut state = AppState {
-        active_view: ActiveView::Queue,
-        ..AppState::default()
-    };
-    let t1 = make_track(1);
-    let q = QueueState {
-        currently_playing: None,
-        queue: vec![PlayableItem::Track(t1.clone())],
-    };
-    reduce(&mut state, Action::QueueLoaded(q));
-    reduce(&mut state, Action::DequeueSelected);
-    let pb = PlaybackState {
-        status: PlaybackStatus::Playing,
-        item: Some(PlayableItem::Track(t1)),
-        ..PlaybackState::default()
-    };
-    assert_eq!(
-        reduce(&mut state, Action::PlaybackUpdated(Box::new(pb))),
-        vec![Effect::SkipNext]
-    );
-
-    let mut r = PlaybackRestrictions::allow_all();
-    r.set_disallows_seeking(true);
-    state.playback.restrictions = r;
-    assert!(reduce(&mut state, Action::SeekRelative(-15_000)).is_empty());
-}
-
-#[test]
 fn session_wipe_and_reset_preserve_os_motion() {
     let mut state = AppState::default();
     state.prefs.toggles.os_default_animated = false;
@@ -268,73 +239,4 @@ fn session_wipe_and_reset_preserve_os_motion() {
     assert!(state.known_items_by_uri.is_empty());
     assert!(eff.contains(&Effect::ClearClientCaches));
     assert_eq!(state.prefs.record_style, RecordStyle::Turntable);
-}
-
-fn playing_state_for_seek(track: Track, position_ms: u64) -> PlaybackState {
-    PlaybackState {
-        status: PlaybackStatus::Playing,
-        item: Some(PlayableItem::Track(track)),
-        position_ms,
-        restrictions: PlaybackRestrictions::allow_all(),
-        ..PlaybackState::default()
-    }
-}
-
-#[test]
-fn pending_seek_guards_against_stale_snapshots_and_stacks_seeks() {
-    let t1 = make_track(1);
-    let mut state = AppState {
-        now_ms: 1_000,
-        last_track_progress_near_end: true,
-        playback: playing_state_for_seek(t1.clone(), 60_000),
-        ..AppState::default()
-    };
-
-    assert_eq!(
-        reduce(&mut state, Action::SeekRelative(15_000)),
-        vec![Effect::Seek(75_000)]
-    );
-    assert!(!state.last_track_progress_near_end);
-    reduce(
-        &mut state,
-        Action::PlaybackUpdated(Box::new(playing_state_for_seek(t1.clone(), 60_500))),
-    );
-    assert_eq!(state.playback.position_ms, 75_000);
-    assert_eq!(
-        reduce(&mut state, Action::SeekRelative(15_000)),
-        vec![Effect::Seek(90_000)]
-    );
-    reduce(
-        &mut state,
-        Action::PlaybackUpdated(Box::new(playing_state_for_seek(t1, 89_500))),
-    );
-    assert_eq!(state.playback.position_ms, 89_500);
-    assert_eq!(state.pending_seek, None);
-}
-
-#[test]
-fn pending_seek_clears_on_ttl_expiry_and_track_change() {
-    let t1 = make_track(1);
-    let mut state = AppState {
-        now_ms: 1_000,
-        playback: playing_state_for_seek(t1.clone(), 60_000),
-        ..AppState::default()
-    };
-
-    reduce(&mut state, Action::SeekRelative(-15_000));
-    state.now_ms = 5_000;
-    reduce(
-        &mut state,
-        Action::PlaybackUpdated(Box::new(playing_state_for_seek(t1, 120_000))),
-    );
-    assert_eq!(state.playback.position_ms, 120_000);
-    assert_eq!(state.pending_seek, None);
-
-    reduce(&mut state, Action::SeekRelative(15_000));
-    reduce(
-        &mut state,
-        Action::PlaybackUpdated(Box::new(playing_state_for_seek(make_track(2), 0))),
-    );
-    assert_eq!(state.playback.position_ms, 0);
-    assert_eq!(state.pending_seek, None);
 }

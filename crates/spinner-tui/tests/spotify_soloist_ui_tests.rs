@@ -229,10 +229,8 @@ async fn web_api_quota_429_and_premium_403() {
     ));
 }
 
+const FIXED_NOW_UNIX: i64 = 1_800_000_000;
+
 fn chrono_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_secs()).ok())
-        .unwrap_or(1_800_000_000)
+    FIXED_NOW_UNIX
 }

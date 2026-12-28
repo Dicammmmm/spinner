@@ -27,14 +27,14 @@ pub struct MediaControlSnapshot {
 }
 
 impl MediaControlSnapshot {
-    pub fn from_playback(pb: &PlaybackState) -> Self {
+    pub fn from_playback(pb: &PlaybackState, now_unix_ms: u64) -> Self {
         let (title, artist, album, status, position_ms, duration_ms) = match &pb.item {
             Some(item) => (
                 item.name().to_string(),
                 item.subtitle(),
                 item.album_or_show_name().to_string(),
                 pb.status,
-                pb.position_ms,
+                pb.effective_position_ms(now_unix_ms),
                 item.duration_ms(),
             ),
             None => (
@@ -135,8 +135,8 @@ impl OsMediaControls {
         }
     }
 
-    pub fn sync(&mut self, pb: &PlaybackState) {
-        let next = MediaControlSnapshot::from_playback(pb);
+    pub fn sync(&mut self, pb: &PlaybackState, now_unix_ms: u64) {
+        let next = MediaControlSnapshot::from_playback(pb, now_unix_ms);
         if !should_push_snapshot(self.last_snapshot.as_ref(), &next) {
             return;
         }

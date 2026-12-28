@@ -47,9 +47,12 @@ fn action_for_bindable(action: BindableAction) -> Action {
         BindableAction::TogglePlayPause => Action::TogglePlayPause,
         BindableAction::AddToQueue => Action::AddSelectedToQueue,
         BindableAction::Dequeue => Action::DequeueSelected,
+        BindableAction::ToggleQueuePane => Action::ToggleQueuePane,
         BindableAction::ToggleShuffle => Action::ToggleShuffle,
         BindableAction::RepeatPlaylist => Action::ToggleRepeatContext,
         BindableAction::RepeatTrack => Action::ToggleRepeatTrack,
+        BindableAction::ToggleLike => Action::ToggleLikeSelected,
+        BindableAction::AddToPlaylist => Action::OpenAddToPlaylist,
         BindableAction::NextTrack => Action::NextTrack,
         BindableAction::PrevTrack => Action::PrevTrack,
         BindableAction::SeekBack15 => Action::SeekRelative(-15_000),
@@ -106,7 +109,7 @@ fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<Action> {
     let bound = spec
         .as_ref()
         .and_then(|s| state.prefs.keybindings.lookup(s));
-    if let Some(action) = translate_modal_key(key, state.modal, bound) {
+    if let Some(action) = translate_modal_key(key, &state.modal, bound) {
         return Some(action);
     }
     if state.modal != ModalState::None {
@@ -132,7 +135,7 @@ fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<Action> {
 )]
 fn translate_modal_key(
     key: KeyEvent,
-    modal: ModalState,
+    modal: &ModalState,
     bound: Option<BindableAction>,
 ) -> Option<Action> {
     match modal {
@@ -143,13 +146,27 @@ fn translate_modal_key(
             _ if bound == Some(BindableAction::ItemInfo) => Some(Action::ToggleItemInfo),
             _ => None,
         },
-        ModalState::Help => {
-            if key.code == KeyCode::Esc || bound == Some(BindableAction::Help) {
-                Some(Action::ToggleHelp)
-            } else {
-                None
+        ModalState::Help { .. } => match key.code {
+            KeyCode::Esc => Some(Action::ToggleHelp),
+            KeyCode::Up | KeyCode::Char('k') => Some(Action::ScrollModal(-1)),
+            KeyCode::Down | KeyCode::Char('j') => Some(Action::ScrollModal(1)),
+            _ if bound == Some(BindableAction::Help) => Some(Action::ToggleHelp),
+            _ => None,
+        },
+        ModalState::AddToPlaylist { .. } => match key.code {
+            KeyCode::Esc => Some(Action::ClearBanner),
+            KeyCode::Up => Some(Action::PlaylistModalMove(-1)),
+            KeyCode::Down => Some(Action::PlaylistModalMove(1)),
+            KeyCode::Enter => Some(Action::PlaylistModalConfirm),
+            KeyCode::Backspace => Some(Action::PlaylistModalBackspace),
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                Some(Action::PlaylistModalChar(c))
             }
-        }
+            _ => None,
+        },
         ModalState::None => None,
     }
 }
@@ -223,8 +240,7 @@ fn translate_normal_key(key: KeyEvent, bound: Option<BindableAction>) -> Option<
         KeyCode::Char('2') => Some(Action::SwitchView(ActiveView::Playlists)),
         KeyCode::Char('3') => Some(Action::SwitchView(ActiveView::Artists)),
         KeyCode::Char('4') => Some(Action::SwitchView(ActiveView::Podcasts)),
-        KeyCode::Char('5') => Some(Action::SwitchView(ActiveView::Queue)),
-        KeyCode::Char('6') => Some(Action::SwitchView(ActiveView::Settings)),
+        KeyCode::Char('5') => Some(Action::SwitchView(ActiveView::Settings)),
         KeyCode::Esc => Some(Action::ClearBanner),
         _ => None,
     };

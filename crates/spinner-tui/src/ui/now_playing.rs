@@ -1,71 +1,26 @@
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use spinner_core::keybindings::BindableAction;
-use spinner_core::model::{PlayableItem, RepeatMode};
-use spinner_core::state::AppState;
+use spinner_core::state::{AppState, DetectedOrientation};
 use unicode_width::UnicodeWidthStr;
 
+use crate::ui::chrome::inset_h;
 use crate::ui::hitmap::HitMap;
-use crate::ui::panes::{format_explicit_title, format_mm_ss, truncate_width};
+use crate::ui::marquee::marquee_text;
+use crate::ui::now_playing_parts::{transport_glyphs, volume_meter};
+use crate::ui::now_playing_transport::{
+    build_single_line_meta, build_transport_spans, draw_timeline_row, like_button_spec,
+    record_transport_hitboxes, transport_width,
+};
+use crate::ui::panes::{format_explicit_title, truncate_width};
 use crate::ui::theme::ThemePalette;
 
-const SEEK_BACK_LABEL: &str = "-15s";
-const SEEK_FWD_LABEL: &str = "+15s";
+const WIDE_NOW_PLAYING_MIN_WIDTH: u16 = 90;
+const COMPACT_TITLE_MIN_WIDTH: u16 = 44;
 
-type GlyphTuple = (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-);
-type BarMetrics<'a> = (u16, &'a str, &'a str);
-
-fn volume_meter(percent: u8, ascii_only: bool) -> String {
-    let level = (usize::from(percent) * 8 + 50) / 100;
-    if ascii_only {
-        let bars: String = (0..8).map(|i| if i < level { '=' } else { '-' }).collect();
-        format!("[{bars}]")
-    } else {
-        const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-        BARS.iter()
-            .enumerate()
-            .map(|(i, c)| if i < level { *c } else { '·' })
-            .collect()
-    }
-}
-
-fn transport_glyphs(state: &AppState) -> GlyphTuple {
-    let ascii = state.prefs.ascii_only;
-    let (prev, play, next) = if ascii {
-        ("|<", if state.is_playing() { "||" } else { "|>" }, ">|")
-    } else {
-        ("«", if state.is_playing() { "‖" } else { "▸" }, "»")
-    };
-    let shuf = match (state.playback.shuffle, ascii) {
-        (true, true) => "S",
-        (false, true) => "s",
-        (true, false) => "⇄",
-        (false, false) => "→",
-    };
-    let rep = match (state.playback.repeat, ascii) {
-        (RepeatMode::Off, true) => "r",
-        (RepeatMode::Context, true) => "R",
-        (RepeatMode::Track, true) => "1",
-        (RepeatMode::Off, false) => "↻",
-        (RepeatMode::Context, false) => "⇄",
-        (RepeatMode::Track, false) => "①",
-    };
-    (shuf, prev, play, next, rep)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "straight-line now playing bar layout"
-)]
 pub(crate) fn draw_now_playing(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -77,219 +32,261 @@ pub(crate) fn draw_now_playing(
         .keybindings
         .get(BindableAction::OpenNowPlayingSpotify)
         .display();
-    let open_label = format!(" [{open_key}] OPEN SPOTIFY ");
+    let open_label = if area.width < 36 {
+        format!(" [{open_key}] ")
+    } else {
+        format!(" [{open_key}] OPEN SPOTIFY ")
+    };
+    let title_text = if area.width < COMPACT_TITLE_MIN_WIDTH {
+        " Spotify "
+    } else {
+        " Now Playing · Spotify "
+    };
     let block = Block::bordered()
         .merge_borders(MergeStrategy::Exact)
         .border_style(p.border)
-        .title(Span::styled(" Now Playing · Spotify ", p.title))
+        .title(Span::styled(title_text, p.title))
         .title_top(Line::from(Span::styled(open_label.clone(), p.accent)).right_aligned());
-    let inner = block.inner(area);
+    let inner = inset_h(block.inner(area));
     frame.render_widget(block, area);
 
     let open_w = u16::try_from(open_label.width()).unwrap_or(0);
     hit.open_spotify = Rect::new(area.right().saturating_sub(open_w + 1), area.y, open_w, 1);
-    if inner.width < 24 || inner.height == 0 {
+    if inner.width < 16 || inner.height == 0 {
         return;
     }
 
-    let glyphs = transport_glyphs(state);
-    let vol_str = volume_meter(state.playback.volume_percent, state.prefs.ascii_only);
-    let dur_ms = state
-        .playback
-        .item
-        .as_ref()
-        .map(PlayableItem::duration_ms)
-        .unwrap_or(0);
-    let time_str = format!(
-        "{} / {}",
-        format_mm_ss(state.playback.position_ms),
-        format_mm_ss(dur_ms)
-    );
-    let bar_w = if inner.width > 76 { 16u16 } else { 10u16 };
-    let label_w = compute_label_width((inner.width, bar_w), glyphs, (&time_str, &vol_str));
-    let label_disp = format!("{:<label_w$}", truncate_width(&now_label(state), label_w));
-
-    record_hitboxes(
-        (inner, label_disp.width()),
-        (glyphs, (bar_w, &time_str, &vol_str)),
-        (state, hit),
-    );
-    let spans = build_spans(
-        (state, p),
-        (glyphs, (&label_disp, &time_str, &vol_str)),
-        (bar_w, dur_ms),
-    );
-    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
-}
-
-fn now_label(state: &AppState) -> String {
-    state
-        .playback
-        .item
-        .as_ref()
-        .map(|i| {
-            format!(
-                "{} — {}",
-                format_explicit_title(i.name(), i.is_explicit()),
-                i.subtitle()
-            )
-        })
-        .unwrap_or_else(|| "Nothing playing".to_string())
-}
-
-fn compute_label_width(
-    dims: (u16, u16),
-    glyphs: (&str, &str, &str, &str, &str),
-    meta: (&str, &str),
-) -> usize {
-    let (inner_w, bar_w) = dims;
-    let (shuf, prev, play, next, rep) = glyphs;
-    let (time_str, vol_str) = meta;
-    let btn_w = shuf.width()
-        + prev.width()
-        + SEEK_BACK_LABEL.width()
-        + play.width()
-        + SEEK_FWD_LABEL.width()
-        + next.width()
-        + rep.width()
-        + 6;
-    let fixed_w = btn_w + 2 + usize::from(bar_w) + 1 + time_str.width() + 2 + vol_str.width() + 2;
-    usize::from(inner_w).saturating_sub(fixed_w)
-}
-
-fn record_hitboxes(
-    geom: (Rect, usize),
-    layout: (GlyphTuple, BarMetrics<'_>),
-    out: (&AppState, &mut HitMap),
-) {
-    let (inner, label_cols) = geom;
-    let (glyphs, metrics) = layout;
-    let (state, hit) = out;
-    let (shuf, prev, play, next, rep) = glyphs;
-    let (bar_w, time_str, vol_str) = metrics;
-    let mut x = inner
-        .x
-        .saturating_add(u16::try_from(label_cols).unwrap_or(0) + 1);
-    let place = |x: &mut u16, text: &str| {
-        let w = u16::try_from(text.width()).unwrap_or(0);
-        let r = Rect::new(*x, inner.y, w, 1);
-        *x = x.saturating_add(w + 1);
-        r
-    };
-    hit.btn_shuffle = place(&mut x, shuf);
-    hit.btn_prev = place(&mut x, prev);
-    hit.btn_seek_back_15 = place(&mut x, SEEK_BACK_LABEL);
-    hit.btn_play_pause = place(&mut x, play);
-    hit.btn_seek_fwd_15 = place(&mut x, SEEK_FWD_LABEL);
-    hit.btn_next = place(&mut x, next);
-    hit.btn_repeat = place(&mut x, rep);
-    x = x.saturating_add(1);
-    hit.progress_bar = if state.playback.restrictions.can_seek() {
-        Rect::new(x, inner.y, bar_w, 1)
+    let is_wide = area.width >= WIDE_NOW_PLAYING_MIN_WIDTH
+        && state.effective_orientation() == DetectedOrientation::Horizontal
+        && inner.height >= 2;
+    if is_wide {
+        draw_wide_three_zone(frame, inner, (state, p, hit));
     } else {
-        Rect::default()
+        draw_stacked_rows(frame, inner, (state, p, hit));
+    }
+}
+
+fn draw_wide_three_zone(
+    frame: &mut Frame<'_>,
+    inner: Rect,
+    ctx: (&AppState, &ThemePalette, &mut HitMap),
+) {
+    let (state, p, hit) = ctx;
+    let vol_str = volume_meter(state.playback.volume_percent, state.prefs.ascii_only);
+    let zones = Layout::horizontal([
+        Constraint::Percentage(28),
+        Constraint::Fill(1),
+        Constraint::Percentage(28),
+    ])
+    .spacing(2)
+    .split(inner);
+
+    draw_wide_left_meta(frame, zones[0], (state, p));
+    draw_wide_center_transport(frame, zones[1], (state, p, hit));
+    draw_wide_right_device_vol(frame, (zones[2], &vol_str), (state, p, hit));
+}
+
+fn draw_wide_left_meta(frame: &mut Frame<'_>, area: Rect, ctx: (&AppState, &ThemePalette)) {
+    let (state, p) = ctx;
+    let w = usize::from(area.width);
+    let anim = state.prefs.marquee;
+    let lines = if let Some(item) = state.playback.item.as_ref() {
+        let title = format_explicit_title(item.name(), item.is_explicit());
+        let artist = item.subtitle();
+        let album = item.album_or_show_name();
+        let sub = if !album.is_empty() {
+            format!("{artist} · {album}")
+        } else {
+            artist
+        };
+        vec![
+            Line::from(Span::styled(
+                marquee_text(&title, w, (state.tick_count, anim)),
+                p.text,
+            )),
+            Line::from(Span::styled(
+                marquee_text(&sub, w, (state.tick_count, anim)),
+                p.muted,
+            )),
+        ]
+    } else {
+        vec![
+            Line::from(Span::styled(truncate_width("Nothing playing", w), p.muted)),
+            Line::from(""),
+        ]
     };
-    let time_w = u16::try_from(time_str.width()).unwrap_or(0);
-    let vol_w = u16::try_from(vol_str.width()).unwrap_or(0);
-    hit.volume_bar = Rect::new(x.saturating_add(bar_w + 1 + time_w + 2), inner.y, vol_w, 1);
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_wide_center_transport(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    ctx: (&AppState, &ThemePalette, &mut HitMap),
+) {
+    let (state, p, hit) = ctx;
+    let glyphs = transport_glyphs(state);
+    let avail = usize::from(area.width);
+    let show_seek = avail >= transport_width(glyphs, true, 1);
+    let gap = if avail >= transport_width(glyphs, show_seek, 2) {
+        2
+    } else {
+        1
+    };
+    let btn_w = transport_width(glyphs, show_seek, gap);
+    let pad_left = avail.saturating_sub(btn_w) / 2;
+    let start_x = area.x.saturating_add(u16::try_from(pad_left).unwrap_or(0));
+    let row0 = Rect::new(area.x, area.y, area.width, 1);
+    record_transport_hitboxes((start_x, area.y), (show_seek, gap), (glyphs, hit));
+    let mut ctrl_spans = vec![Span::raw(" ".repeat(pad_left))];
+    ctrl_spans.extend(build_transport_spans((state, p), glyphs, (show_seek, gap)));
+    frame.render_widget(Paragraph::new(Line::from(ctrl_spans)), row0);
+
+    let row1 = Rect::new(area.x, area.y + 1, area.width, 1);
+    draw_timeline_row(frame, row1, (state, p, hit));
 }
 
 #[expect(
     clippy::too_many_lines,
-    reason = "straight-line transport span construction"
+    reason = "straight-line wide right zone device, like button, and volume meter"
 )]
-fn build_spans<'a>(
-    ctx: (&AppState, &ThemePalette),
-    content: (GlyphTuple, (&str, &str, &str)),
-    bar_info: (u16, u64),
-) -> Vec<Span<'a>> {
-    let (state, p) = ctx;
-    let (glyphs, texts) = content;
-    let (shuf_g, prev_g, play_g, next_g, rep_g) = glyphs;
-    let (label_disp, time_str, vol_str) = texts;
-    let (bar_w, dur_ms) = bar_info;
-    let r = state.playback.restrictions;
+fn draw_wide_right_device_vol(
+    frame: &mut Frame<'_>,
+    geom: (Rect, &str),
+    ctx: (&AppState, &ThemePalette, &mut HitMap),
+) {
+    let (area, vol_str) = geom;
+    let (state, p, hit) = ctx;
+    let w = usize::from(area.width);
+    let (like_lbl, like_style) = like_button_spec(state, p);
+    let dev_icon = if state.prefs.ascii_only { ">" } else { "♪" };
+    let dev_raw = state
+        .active_device_label()
+        .map(|d| format!("{dev_icon} {d}"))
+        .unwrap_or_default();
+    let max_dev = w.saturating_sub(like_lbl.width() + 2);
+    let dev_disp = truncate_width(&dev_raw, max_dev);
+    let top_content_w = if dev_disp.is_empty() {
+        like_lbl.width()
+    } else {
+        dev_disp.width() + 2 + like_lbl.width()
+    };
+    let top_pad = w.saturating_sub(top_content_w);
+    let mut row0_spans = vec![Span::raw(" ".repeat(top_pad))];
+    if !dev_disp.is_empty() {
+        let dev_style = if state.playback.is_active || state.active_connect_device.is_some() {
+            p.playing
+        } else {
+            p.muted
+        };
+        row0_spans.push(Span::styled(dev_disp, dev_style));
+        row0_spans.push(Span::raw("  "));
+    }
+    let like_w = u16::try_from(like_lbl.width()).unwrap_or(1);
+    hit.btn_like = Rect::new(area.right().saturating_sub(like_w), area.y, like_w, 1);
+    row0_spans.push(Span::styled(like_lbl, like_style));
+    frame.render_widget(
+        Paragraph::new(Line::from(row0_spans)),
+        Rect::new(area.x, area.y, area.width, 1),
+    );
 
-    let (filled_str, knob, empty_str) = progress_segments(state, bar_w, dur_ms);
-    let shuf_style = if r.disallows_toggling_shuffle() || !state.playback.shuffle {
-        p.muted
-    } else {
-        p.playing
-    };
-    let prev_style = if r.can_skip_prev() { p.accent } else { p.muted };
-    let play_style = if state.is_playing() && r.disallows_pausing() {
-        p.muted
-    } else {
-        p.playing
-    };
-    let next_style = if r.can_skip_next() { p.accent } else { p.muted };
-    let seek_style = if r.can_seek() { p.accent } else { p.muted };
-    let rep_disallowed = match state.playback.repeat.next() {
-        RepeatMode::Context => r.disallows_toggling_repeat_context(),
-        RepeatMode::Track => r.disallows_toggling_repeat_track(),
-        RepeatMode::Off => false,
-    };
-    let rep_style = if rep_disallowed || state.playback.repeat == RepeatMode::Off {
-        p.muted
-    } else {
-        p.playing
-    };
-    let prog_style = if r.can_seek() {
-        p.progress_filled
-    } else {
-        p.muted
-    };
-    let knob_style = if r.can_seek() { p.accent } else { p.muted };
-
-    vec![
-        Span::styled(label_disp.to_string(), p.text),
-        Span::raw(" "),
-        Span::styled(shuf_g, shuf_style),
-        Span::raw(" "),
-        Span::styled(prev_g, prev_style),
-        Span::raw(" "),
-        Span::styled(SEEK_BACK_LABEL, seek_style),
-        Span::raw(" "),
-        Span::styled(play_g, play_style),
-        Span::raw(" "),
-        Span::styled(SEEK_FWD_LABEL, seek_style),
-        Span::raw(" "),
-        Span::styled(next_g, next_style),
-        Span::raw(" "),
-        Span::styled(rep_g, rep_style),
-        Span::raw("  "),
-        Span::styled(filled_str, prog_style),
-        Span::styled(knob, knob_style),
-        Span::styled(empty_str, p.progress_empty),
-        Span::raw(" "),
-        Span::styled(time_str.to_string(), p.muted),
-        Span::raw("  "),
-        Span::styled(vol_str.to_string(), p.accent),
-    ]
+    let vol_w = vol_str.width();
+    let vol_pad = w.saturating_sub(vol_w);
+    let vol_row = Rect::new(area.x, area.y + 1, area.width, 1);
+    let vol_bar_w = if state.prefs.ascii_only { 12 } else { 10 };
+    let vol_x = area.x.saturating_add(u16::try_from(vol_pad).unwrap_or(0));
+    hit.volume_bar = Rect::new(
+        vol_x,
+        vol_row.y,
+        vol_bar_w.min(u16::try_from(vol_w).unwrap_or(10)),
+        1,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::raw(" ".repeat(vol_pad)),
+            Span::styled(vol_str.to_string(), p.accent),
+        ])),
+        vol_row,
+    );
 }
 
-fn progress_segments(state: &AppState, bar_w: u16, dur_ms: u64) -> (String, &'static str, String) {
-    let ratio = if dur_ms > 0 {
-        let p_f = format!("{}", state.playback.position_ms)
-            .parse::<f64>()
-            .unwrap_or(0.0);
-        let d_f = format!("{dur_ms}").parse::<f64>().unwrap_or(1.0);
-        (p_f / d_f).clamp(0.0, 1.0)
+#[expect(
+    clippy::too_many_lines,
+    reason = "3-row stacked Now Playing layout for narrow/vertical viewports"
+)]
+fn draw_stacked_rows(
+    frame: &mut Frame<'_>,
+    inner: Rect,
+    ctx: (&AppState, &ThemePalette, &mut HitMap),
+) {
+    let (state, p, hit) = ctx;
+    let w = usize::from(inner.width);
+    let (like_lbl, like_style) = like_button_spec(state, p);
+    let like_w = u16::try_from(like_lbl.width()).unwrap_or(1);
+    let meta_w = w.saturating_sub(like_lbl.width() + 2);
+    let meta_text = build_single_line_meta(state, meta_w);
+    let meta_pad = meta_w.saturating_sub(meta_text.width());
+    hit.btn_like = Rect::new(inner.right().saturating_sub(like_w), inner.y, like_w, 1);
+    let meta_style = if state.playback.item.is_some() {
+        p.text
     } else {
-        0.0
+        p.muted
     };
-    let scaled = (ratio * f64::from(bar_w))
-        .round()
-        .clamp(0.0, f64::from(bar_w));
-    let filled = format!("{scaled:.0}")
-        .parse::<usize>()
-        .unwrap_or(0)
-        .min(usize::from(bar_w.saturating_sub(1)));
-    let empty = usize::from(bar_w).saturating_sub(filled + 1);
-    let (f_ch, knob, e_ch) = if state.prefs.ascii_only {
-        ("=", "o", "-")
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(meta_text, meta_style),
+            Span::raw(" ".repeat(meta_pad + 2)),
+            Span::styled(like_lbl, like_style),
+        ])),
+        Rect::new(inner.x, inner.y, inner.width, 1),
+    );
+    if inner.height < 2 {
+        return;
+    }
+
+    let ctrl_row = Rect::new(inner.x, inner.y + 1, inner.width, 1);
+    let row_w = usize::from(ctrl_row.width);
+    let vol_str = volume_meter(state.playback.volume_percent, state.prefs.ascii_only);
+    let glyphs = transport_glyphs(state);
+    let show_seek = row_w >= transport_width(glyphs, true, 1);
+    let gap = if row_w >= transport_width(glyphs, show_seek, 2) + vol_str.width() + 2 {
+        2
     } else {
-        ("━", "●", "─")
+        1
     };
-    (f_ch.repeat(filled), knob, e_ch.repeat(empty))
+    let btn_w = transport_width(glyphs, show_seek, gap);
+    let pad_left = row_w.saturating_sub(btn_w) / 2;
+    let ctrl_x = ctrl_row
+        .x
+        .saturating_add(u16::try_from(pad_left).unwrap_or(0));
+    record_transport_hitboxes((ctrl_x, ctrl_row.y), (show_seek, gap), (glyphs, hit));
+    let mut ctrl_spans = vec![Span::raw(" ".repeat(pad_left))];
+    ctrl_spans.extend(build_transport_spans((state, p), glyphs, (show_seek, gap)));
+    let right_avail = row_w.saturating_sub(pad_left + btn_w);
+    if right_avail >= vol_str.width() + 2 {
+        let gap = right_avail.saturating_sub(vol_str.width());
+        ctrl_spans.push(Span::raw(" ".repeat(gap)));
+        ctrl_spans.push(Span::styled(vol_str.clone(), p.accent));
+        let vol_bar_w = if state.prefs.ascii_only { 12 } else { 10 };
+        let vol_x = ctrl_row
+            .x
+            .saturating_add(u16::try_from(pad_left + btn_w + gap).unwrap_or(0));
+        hit.volume_bar = Rect::new(
+            vol_x,
+            ctrl_row.y,
+            vol_bar_w.min(u16::try_from(vol_str.width()).unwrap_or(10)),
+            1,
+        );
+    } else {
+        hit.volume_bar = Rect::default();
+    }
+    frame.render_widget(Paragraph::new(Line::from(ctrl_spans)), ctrl_row);
+
+    if inner.height >= 3 {
+        let time_w = ((inner.width * 3) / 4).clamp(24, 64).min(inner.width);
+        let time_x = inner.x.saturating_add((inner.width - time_w) / 2);
+        let time_row = Rect::new(time_x, inner.y + 2, time_w, 1);
+        draw_timeline_row(frame, time_row, (state, p, hit));
+    } else {
+        hit.progress_bar = Rect::default();
+    }
 }

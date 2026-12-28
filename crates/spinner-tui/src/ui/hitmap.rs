@@ -1,4 +1,5 @@
 use ratatui::layout::{Position, Rect};
+use spinner_core::state::TrackSortColumn;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PaneHit {
@@ -6,13 +7,41 @@ pub struct PaneHit {
     pub outer: Rect,
     pub inner: Rect,
     pub header_rows: u16,
+    pub rendered_scroll: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnHeaderHit {
+    pub pane_index: usize,
+    pub column: TrackSortColumn,
+    pub rect: Rect,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueuePaneHit {
+    pub outer: Rect,
+    pub inner: Rect,
+    pub rendered_scroll: usize,
+    pub row_height: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct HeaderActionHit {
+    pub rect: Rect,
+    pub context_uri: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub shuffle: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct HitMap {
     pub search_bar: Rect,
-    pub tabs: [Rect; 6],
+    pub tabs: [Rect; 5],
     pub panes: Vec<PaneHit>,
+    pub queue_pane: Option<QueuePaneHit>,
+    pub header_actions: Vec<HeaderActionHit>,
+    pub column_headers: Vec<ColumnHeaderHit>,
     pub btn_shuffle: Rect,
     pub btn_prev: Rect,
     pub btn_seek_back_15: Rect,
@@ -20,10 +49,13 @@ pub struct HitMap {
     pub btn_seek_fwd_15: Rect,
     pub btn_next: Rect,
     pub btn_repeat: Rect,
+    pub btn_like: Rect,
+    pub btn_help: Rect,
     pub progress_bar: Rect,
     pub volume_bar: Rect,
     pub open_spotify: Rect,
     pub modal: Rect,
+    pub playlist_modal_rows: Vec<(usize, Rect)>,
 }
 
 impl HitMap {
@@ -32,7 +64,39 @@ impl HitMap {
         self.panes.iter().find(|p| p.outer.contains(pos))
     }
 
-    pub fn pane_row_at(&self, pos: (u16, u16), scrolls: &[usize; 3]) -> Option<(usize, usize)> {
+    pub fn header_action_at(&self, col: u16, row: u16) -> Option<&HeaderActionHit> {
+        let pos = Position::new(col, row);
+        self.header_actions.iter().find(|h| h.rect.contains(pos))
+    }
+
+    pub fn queue_row_at(&self, col: u16, row: u16) -> Option<usize> {
+        let q = self.queue_pane?;
+        let pos = Position::new(col, row);
+        if !q.inner.contains(pos) || q.row_height == 0 {
+            return None;
+        }
+        let rel = row.saturating_sub(q.inner.y);
+        let idx = usize::from(rel / q.row_height);
+        Some(q.rendered_scroll.saturating_add(idx))
+    }
+
+    pub fn playlist_modal_row_at(&self, col: u16, row: u16) -> Option<usize> {
+        let pos = Position::new(col, row);
+        self.playlist_modal_rows
+            .iter()
+            .find(|(_, r)| r.contains(pos))
+            .map(|(idx, _)| *idx)
+    }
+
+    pub fn column_header_at(&self, col: u16, row: u16) -> Option<(usize, TrackSortColumn)> {
+        let pos = Position::new(col, row);
+        self.column_headers
+            .iter()
+            .find(|h| h.rect.contains(pos))
+            .map(|h| (h.pane_index, h.column))
+    }
+
+    pub fn pane_row_at(&self, pos: (u16, u16), _scrolls: &[usize; 3]) -> Option<(usize, usize)> {
         let (col, row) = pos;
         let pos = Position::new(col, row);
         for pane in &self.panes {
@@ -41,9 +105,8 @@ impl HitMap {
                 if rel_row < pane.header_rows {
                     return None;
                 }
-                let scroll = scrolls.get(pane.pane_index).copied().unwrap_or(0);
                 let offset = usize::from(rel_row - pane.header_rows);
-                return Some((pane.pane_index, scroll.saturating_add(offset)));
+                return Some((pane.pane_index, pane.rendered_scroll.saturating_add(offset)));
             }
         }
         None

@@ -95,7 +95,7 @@ fn prompt_device_name(config: &mut AppConfig) -> Result<String, ApiError> {
 }
 
 fn run_soloist_pair(bin_path: &Path, name: &str, key: &SecretString) {
-    let res = Command::new(bin_path)
+    let pair_status = Command::new(bin_path)
         .args([
             "--device-name",
             name,
@@ -104,7 +104,7 @@ fn run_soloist_pair(bin_path: &Path, name: &str, key: &SecretString) {
             "--pair",
         ])
         .status();
-    match res {
+    match pair_status {
         Ok(s) if s.success() => println!("  Pairing completed.\n"),
         Ok(s) => println!("  [WARN] Soloist pairing exited with status {s}.\n"),
         Err(e) => println!("  [ERR] Failed to start Soloist for pairing: {e}\n"),

@@ -200,19 +200,19 @@ fn resolve_binary_source(
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     if lower.ends_with(".zip") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        let tmp = TempExtractDir::create()?;
+        let extract_dir = TempExtractDir::create()?;
         if lower.ends_with(".zip") {
-            extract_zip(source, tmp.path())?;
+            extract_zip(source, extract_dir.path())?;
         } else {
-            extract_tar_gz(source, tmp.path())?;
+            extract_tar_gz(source, extract_dir.path())?;
         }
-        let found = find_binary_recursive(tmp.path(), binary_name, 4).ok_or_else(|| {
+        let found = find_binary_recursive(extract_dir.path(), binary_name, 4).ok_or_else(|| {
             ApiError::Config(format!(
                 "Archive {} did not contain `{binary_name}`.",
                 source.display()
             ))
         })?;
-        return Ok((found, Some(tmp)));
+        return Ok((found, Some(extract_dir)));
     }
     if source.is_file() {
         return Ok((source.to_path_buf(), None));

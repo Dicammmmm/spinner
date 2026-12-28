@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve release tag
         id: meta
@@ -52,6 +54,7 @@ jobs:
           $stage = "dist\stage"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "target\${{ env.TARGET }}\release\spinner.exe" "$stage\spinner.exe"
+          Copy-Item "assets\spinner.ico" "$stage\spinner.ico"
           Copy-Item "README.md" "$stage\README.md"
           Copy-Item "LICENSE" "$stage\LICENSE"
 
@@ -62,11 +65,46 @@ jobs:
           "$hash  ${{ steps.meta.outputs.archive }}" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ascii
           Copy-Item "install.ps1" "dist\install.ps1"
 
+      - name: Prepare release notes
+        id: notes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $src = "docs/releases/$tag.md"
+          if (Test-Path $src) {
+            New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+            $out = "dist/RELEASE_NOTES.md"
+            Copy-Item $src $out -Force
+            $prevTag = ""
+            try {
+              $prevTag = (git describe --tags --abbrev=0 "$tag^" 2>$null).Trim()
+            } catch {
+              $prevTag = ""
+            }
+            if ($prevTag) {
+              $commits = git log --no-merges --format="%h %s" "$prevTag..$tag"
+              if ($commits) {
+                Add-Content -Path $out -Value ""
+                Add-Content -Path $out -Value "## Changelog since [$prevTag](https://github.com/${{ github.repository }}/releases/tag/$prevTag)"
+                Add-Content -Path $out -Value ""
+                Add-Content -Path $out -Value ($commits -join "`n")
+              }
+            }
+            "has_notes=true" >> $env:GITHUB_OUTPUT
+            "body_path=$out" >> $env:GITHUB_OUTPUT
+          } else {
+            "has_notes=false" >> $env:GITHUB_OUTPUT
+            "body_path=" >> $env:GITHUB_OUTPUT
+          }
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.meta.outputs.tag }}
           tag_name: ${{ steps.meta.outputs.tag }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           files: |
             dist/${{ steps.meta.outputs.archive }}
             dist/SHA256SUMS.txt

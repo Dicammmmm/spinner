@@ -131,6 +131,7 @@ fn register_button_handler(
                 SystemMediaTransportControlsButton::Stop => Some(MediaControlEvent::Stop),
                 SystemMediaTransportControlsButton::Next => Some(MediaControlEvent::Next),
                 SystemMediaTransportControlsButton::Previous => Some(MediaControlEvent::Previous),
+                // Ignore unsupported SMTC buttons (e.g. FastForward/Rewind/Record).
                 _ => None,
             };
             if let Some(e) = ev {
@@ -192,6 +193,7 @@ fn register_repeat_handler(
             let mapped = match mode {
                 MediaPlaybackAutoRepeatMode::Track => RepeatMode::Track,
                 MediaPlaybackAutoRepeatMode::List => RepeatMode::Context,
+                // Map None and any future WinRT repeat modes to Off.
                 _ => RepeatMode::Off,
             };
             // Non-blocking send on WinRT callback thread.

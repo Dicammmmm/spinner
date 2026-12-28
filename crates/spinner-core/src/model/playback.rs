@@ -137,6 +137,10 @@ impl PlaybackRestrictions {
     }
 }
 
+const DEFAULT_VOLUME_PERCENT: u8 = 50;
+const SECS_PER_DAY: i64 = 86_400;
+const SECS_PER_HOUR: i64 = 3_600;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaybackState {
     pub item: Option<crate::model::PlayableItem>,
@@ -146,12 +150,22 @@ pub struct PlaybackState {
     pub position_anchor_unix_ms: Option<u64>,
     pub speed: f64,
     pub volume_percent: u8,
+    // Kept as `shuffle` (without `is_`) for serialized wire/CLI JSON compatibility.
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub is_active: bool,
     pub device_name: String,
     #[serde(default)]
     pub restrictions: PlaybackRestrictions,
+}
+
+impl PlaybackState {
+    pub fn duration_ms(&self) -> u64 {
+        self.item
+            .as_ref()
+            .map(crate::model::PlayableItem::duration_ms)
+            .unwrap_or(0)
+    }
 }
 
 impl Default for PlaybackState {
@@ -163,7 +177,7 @@ impl Default for PlaybackState {
             position_ms: 0,
             position_anchor_unix_ms: None,
             speed: 1.0,
-            volume_percent: 50,
+            volume_percent: DEFAULT_VOLUME_PERCENT,
             shuffle: false,
             repeat: RepeatMode::Off,
             is_active: false,
@@ -180,10 +194,19 @@ pub enum PlayRequest {
         uri: String,
         position_ms: Option<u64>,
     },
+    Uris {
+        uris: Vec<String>,
+        offset_uri: Option<String>,
+        position_ms: Option<u64>,
+        #[serde(default)]
+        shuffle: Option<bool>,
+    },
     Context {
         context_uri: String,
         offset_uri: Option<String>,
         position_ms: Option<u64>,
+        #[serde(default)]
+        shuffle: Option<bool>,
     },
 }
 
@@ -212,6 +235,10 @@ impl StoredTokens {
     }
 
     pub fn days_since_authorized(&self, now_unix: i64) -> i64 {
-        now_unix.saturating_sub(self.authorized_at_unix) / 86_400
+        now_unix.saturating_sub(self.authorized_at_unix).max(0) / SECS_PER_DAY
+    }
+
+    pub fn hours_since_authorized(&self, now_unix: i64) -> i64 {
+        now_unix.saturating_sub(self.authorized_at_unix).max(0) / SECS_PER_HOUR
     }
 }

@@ -106,10 +106,11 @@ fn doctor_helpers_format_and_warn() {
         detail: "no dbus".to_string(),
         hint: "gnome-keyring-daemon".to_string(),
     };
-    let res = format_keyring_failure(&err);
-    assert_eq!(res.status, CheckStatus::Fail);
+    let keyring_check = format_keyring_failure(&err);
+    assert_eq!(keyring_check.status, CheckStatus::Fail);
     assert!(
-        res.remediation
+        keyring_check
+            .remediation
             .as_deref()
             .is_some_and(|h| h.contains("gnome-keyring-daemon"))
     );
@@ -203,14 +204,14 @@ fn soloist_install_specs_and_deterministic_detection() {
 
 #[test]
 fn soloist_install_extracts_flat_and_nested_zip() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let dest = tmp.path().join("home");
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dest = temp_dir.path().join("home");
     let exe = if cfg!(windows) {
         "soloist.exe"
     } else {
         "soloist"
     };
-    let flat_zip = tmp.path().join("soloist_flat.zip");
+    let flat_zip = temp_dir.path().join("soloist_flat.zip");
     write_test_zip(&flat_zip, exe, b"flat-stub");
     let installed = install_soloist_from_path(&flat_zip, &dest, exe).expect("flat install");
     assert_eq!(
@@ -218,7 +219,7 @@ fn soloist_install_extracts_flat_and_nested_zip() {
         b"flat-stub"
     );
 
-    let nested_zip = tmp.path().join("soloist_nested.zip");
+    let nested_zip = temp_dir.path().join("soloist_nested.zip");
     write_test_zip(
         &nested_zip,
         &format!("soloist-2.1/bin/{exe}"),

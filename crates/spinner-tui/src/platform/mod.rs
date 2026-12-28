@@ -1,11 +1,15 @@
 #[cfg(unix)]
 pub mod unix_proc;
 #[cfg(windows)]
+pub mod windows_console;
+#[cfg(windows)]
 pub mod windows_display;
 #[cfg(windows)]
 pub mod windows_job;
 #[cfg(windows)]
 pub mod windows_shell;
+#[cfg(windows)]
+pub mod windows_shortcut;
 #[cfg(windows)]
 pub mod windows_smtc;
 #[cfg(windows)]
@@ -66,15 +70,19 @@ pub fn detect_monitor_orientation(
     viewport_width: u16,
     viewport_height: u16,
 ) -> DetectedOrientation {
+    let scaled_h = u32::from(viewport_height).saturating_mul(2);
+    let w = u32::from(viewport_width);
+    if scaled_h > w {
+        return DetectedOrientation::Vertical;
+    }
+    if w > scaled_h.saturating_add(16) {
+        return DetectedOrientation::Horizontal;
+    }
     #[cfg(windows)]
     if let Some(orientation) = windows_display::detect_monitor_orientation() {
         return orientation;
     }
-    if u32::from(viewport_height).saturating_mul(2) > u32::from(viewport_width) {
-        DetectedOrientation::Vertical
-    } else {
-        DetectedOrientation::Horizontal
-    }
+    DetectedOrientation::Horizontal
 }
 
 pub fn is_pid_alive(pid: u32) -> bool {

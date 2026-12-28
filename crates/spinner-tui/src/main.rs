@@ -43,6 +43,10 @@ async fn main() {
     }
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat exhaustive CLI subcommand dispatch"
+)]
 async fn run() -> Result<(), ApiError> {
     let cli = Cli::parse();
     let mut config = AppConfig::load_or_default()?;
@@ -62,9 +66,15 @@ async fn run() -> Result<(), ApiError> {
         Some(Commands::Logout { all, yes }) => {
             spinner_tui::commands::logout::run_logout(all, yes).await
         }
-        Some(Commands::Now { json }) => spinner_tui::commands::status::run_now(json).await,
+        Some(Commands::Now { json }) => spinner_tui::commands::status::run_now(&config, json).await,
         Some(Commands::Devices { json }) => {
             spinner_tui::commands::status::run_devices(&config, json).await
+        }
+        Some(Commands::Shortcut { action, host }) => {
+            spinner_tui::commands::shortcut::run_shortcut(&action, &host)
+        }
+        Some(Commands::Update { check, version }) => {
+            spinner_tui::commands::update::run_update(&config, check, version.as_deref()).await
         }
         None => run_tui(&mut config).await,
     }
@@ -87,6 +97,7 @@ async fn run_tui(config: &mut AppConfig) -> Result<(), ApiError> {
             config.auth.redirect_port,
             store,
         )?)),
+        // Missing client ID or unavailable keyring store starts TUI in signed-out gate.
         _ => None,
     };
     spinner_tui::app::run_live(config, auth, keyring_store).await

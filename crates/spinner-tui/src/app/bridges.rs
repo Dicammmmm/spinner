@@ -61,7 +61,9 @@ pub(crate) fn spawn_soloist_bridge(
                 maybe_note = notify_rx.recv() => {
                     let Some(note) = maybe_note else { break };
                     let action = match note {
-                        SoloistNotification::StateUpdated(pb) => Action::PlaybackUpdated(pb),
+                        SoloistNotification::Patch { patch, now_unix_ms } => {
+                            Action::PlaybackPatched { patch, now_unix_ms }
+                        }
                         SoloistNotification::QueueUpdated(q) => Action::QueueLoaded(*q),
                         SoloistNotification::AuthChanged { logged_in } => {
                             let status = if logged_in {
@@ -94,10 +96,11 @@ pub(crate) fn spawn_soloist_startup(
         Option<Arc<WebApiClient>>,
         mpsc::Sender<SoloistNotification>,
         mpsc::Sender<AppEvent>,
+        watch::Receiver<bool>,
     ),
 ) {
     let (config, keyring_store) = cfg_store;
-    let (web_client, notify_tx, tx) = handles;
+    let (web_client, notify_tx, tx, mut shutdown) = handles;
     let api_key = resolve_soloist_api_key(keyring_store.as_ref());
     let start_cfg_owned = (
         config.playback.soloist_path.clone(),
@@ -114,12 +117,11 @@ pub(crate) fn spawn_soloist_startup(
             web_client,
             notify_tx: Some(notify_tx),
         };
-        handle_soloist_start_result(
-            SoloistPlayer::start_managed(start_cfg).await,
-            device_name,
-            tx,
-        )
-        .await;
+        let start_result = tokio::select! {
+            _ = shutdown.changed() => return,
+            outcome = SoloistPlayer::start_managed(start_cfg) => outcome,
+        };
+        handle_soloist_start_result(start_result, device_name, tx).await;
     });
 }
 
@@ -135,11 +137,11 @@ fn resolve_soloist_api_key(keyring_store: Option<&Arc<KeyringTokenStore>>) -> Op
 }
 
 async fn handle_soloist_start_result(
-    res: Result<SoloistPlayer, ApiError>,
+    start_result: Result<SoloistPlayer, ApiError>,
     device_name: String,
     tx: mpsc::Sender<AppEvent>,
 ) {
-    match res {
+    match start_result {
         Ok(player) => {
             let p = Arc::new(player);
             if p.is_logged_in() {
@@ -177,6 +179,7 @@ fn soloist_error_status(err: &ApiError) -> SoloistStatus {
         | ApiError::AuthDenied(_)
         | ApiError::Unauthorized
         | ApiError::PremiumRequired
+        | ApiError::InsufficientScope(_)
         | ApiError::Forbidden(_)
         | ApiError::EditorialPlaylistUnavailable
         | ApiError::NotFound

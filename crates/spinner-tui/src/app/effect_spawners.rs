@@ -98,10 +98,17 @@ async fn fetch_drill(
     let (id, uri, title) = target;
     match kind {
         SearchDrillKind::Album => c.album_tracks(id, PageRequest::new(0, 50)).await.map(|p| {
-            (
-                Some(uri.to_string()),
-                p.items.into_iter().map(PlayableItem::Track).collect(),
-            )
+            let items = p
+                .items
+                .into_iter()
+                .map(|mut t| {
+                    if t.album.name.is_empty() {
+                        t.album.name = title.to_string();
+                    }
+                    PlayableItem::Track(t)
+                })
+                .collect();
+            (Some(uri.to_string()), items)
         }),
         SearchDrillKind::Playlist => c
             .playlist_items(id, PageRequest::new(0, 100))
@@ -139,10 +146,18 @@ async fn fetch_artist_drill(
         return Ok((None, Vec::new()));
     };
     let tracks = c.album_tracks(&first.id, PageRequest::new(0, 50)).await?;
-    Ok((
-        Some(first.uri.clone()),
-        tracks.items.into_iter().map(PlayableItem::Track).collect(),
-    ))
+    let album_name = first.name.clone();
+    let items = tracks
+        .items
+        .into_iter()
+        .map(|mut t| {
+            if t.album.name.is_empty() {
+                t.album.name.clone_from(&album_name);
+            }
+            PlayableItem::Track(t)
+        })
+        .collect();
+    Ok((Some(first.uri.clone()), items))
 }
 
 pub(crate) fn spawn_load_queue(ctx: &mut EffectContext<'_>) {

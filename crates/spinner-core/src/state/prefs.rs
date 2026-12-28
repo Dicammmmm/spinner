@@ -21,11 +21,17 @@ impl Default for RuntimeToggles {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent persisted UI preferences"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiPreferences {
     pub theme: ThemeKind,
     pub record_style: RecordStyle,
     pub animations: bool,
+    pub marquee: bool,
+    pub show_queue_pane: bool,
     pub layout_orientation_mode: LayoutOrientationMode,
     pub narrow_threshold: u16,
     pub ascii_only: bool,
@@ -41,6 +47,8 @@ impl Default for UiPreferences {
             theme: ThemeKind::Default,
             record_style: RecordStyle::Turntable,
             animations: true,
+            marquee: true,
+            show_queue_pane: true,
             layout_orientation_mode: LayoutOrientationMode::Auto,
             narrow_threshold: DEFAULT_NARROW_THRESHOLD,
             ascii_only: false,
@@ -52,11 +60,17 @@ impl Default for UiPreferences {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "flat persisted boolean UI preferences"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistedSettings {
     pub theme: ThemeKind,
     pub record_style: RecordStyle,
     pub animations: bool,
+    pub marquee: bool,
+    pub show_queue_pane: bool,
     pub layout_orientation: LayoutOrientationMode,
     pub narrow_threshold: u16,
     pub ascii_only: bool,

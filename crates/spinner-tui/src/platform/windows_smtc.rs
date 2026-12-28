@@ -26,7 +26,7 @@ const WM_SYNC_SMTC: u32 = WM_APP + 1;
 const SMTC_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct WindowsSmtcHandle {
-    hwnd: isize,
+    hwnd: usize,
     pending: Arc<Mutex<Option<MediaControlSnapshot>>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -35,7 +35,7 @@ impl WindowsSmtcHandle {
     pub fn spawn(event_tx: mpsc::Sender<MediaControlEvent>) -> Result<Self, String> {
         let pending: Arc<Mutex<Option<MediaControlSnapshot>>> = Arc::new(Mutex::new(None));
         let pending_thread = Arc::clone(&pending);
-        let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<isize, String>>();
+        let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<usize, String>>();
         let thread = thread::Builder::new()
             .name("spinner-smtc".to_string())
             .spawn(move || {
@@ -64,7 +64,7 @@ impl WindowsSmtcHandle {
         unsafe {
             // Wakeup notification is best-effort; latest snapshot remains in `pending`.
             let _ = PostMessageW(
-                Some(HWND(self.hwnd as *mut _)),
+                Some(HWND(std::ptr::without_provenance_mut(self.hwnd))),
                 WM_SYNC_SMTC,
                 WPARAM(0),
                 LPARAM(0),
@@ -80,7 +80,7 @@ impl Drop for WindowsSmtcHandle {
         unsafe {
             // Thread may already have exited; join below handles cleanup.
             let _ = PostMessageW(
-                Some(HWND(self.hwnd as *mut _)),
+                Some(HWND(std::ptr::without_provenance_mut(self.hwnd))),
                 WM_QUIT,
                 WPARAM(0),
                 LPARAM(0),
@@ -165,7 +165,7 @@ fn acquire_smtc(hwnd: HWND) -> Result<(SystemMediaTransportControls, Option<Medi
 fn run_smtc_thread(
     event_tx: mpsc::Sender<MediaControlEvent>,
     pending: Arc<Mutex<Option<MediaControlSnapshot>>>,
-    init_tx: &std::sync::mpsc::Sender<Result<isize, String>>,
+    init_tx: &std::sync::mpsc::Sender<Result<usize, String>>,
 ) -> Result<(), String> {
     #[expect(unsafe_code, reason = "Initialize WinRT STA apartment for SMTC thread")]
     // SAFETY: Paired with RoUninitialize on every exit path of this thread.
@@ -195,7 +195,7 @@ fn run_smtc_thread(
     enable_smtc_controls(&smtc);
     let tokens = register_smtc_handlers(&smtc, event_tx);
     // Receiver may have timed out; ignore send failure and exit cleanly if so.
-    let _ = init_tx.send(Ok(hwnd.0 as isize));
+    let _ = init_tx.send(Ok(hwnd.0.addr()));
     pump_messages(&smtc, &pending);
     unregister_smtc_handlers(&smtc, tokens);
     // Disable SMTC controls during teardown.

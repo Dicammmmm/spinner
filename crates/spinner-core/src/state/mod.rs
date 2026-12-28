@@ -1,21 +1,27 @@
 pub mod app_state;
+pub mod app_state_ops;
 pub mod cache;
 pub mod display_opts;
 pub mod item_info;
+pub mod item_info_extra;
 pub mod item_info_fmt;
 pub mod prefs;
 pub mod search_lookup;
+pub mod sort;
 pub mod themes;
 pub mod views;
+pub mod visible_rows;
 
 pub use app_state::{
-    AppState, DOUBLE_CLICK_MS, PAGINATION_LOOKAHEAD, SEARCH_DEBOUNCE_MS, SINGLE_PANE_THRESHOLD,
-    VERTICAL_SINGLE_PANE_HEIGHT, VERTICAL_THREE_PANE_HEIGHT,
+    AppState, DOUBLE_CLICK_MS, MAX_LOADED_ITEMS, PAGINATION_LOOKAHEAD, SEARCH_DEBOUNCE_MS,
+    SINGLE_PANE_THRESHOLD, VERTICAL_SINGLE_PANE_HEIGHT, VERTICAL_THREE_PANE_HEIGHT,
 };
-pub use cache::BoundedMap;
+pub use cache::{BoundedMap, BoundedSet};
 pub use display_opts::{DetectedOrientation, LayoutOrientationMode, RecordStyle, SettingRow};
 pub use item_info_fmt::ItemInfo;
 pub use prefs::{DEFAULT_NARROW_THRESHOLD, PersistedSettings, RuntimeToggles, UiPreferences};
+pub use search_lookup::ShuffleContextTarget;
+pub use sort::{SortDirection, SortScope, TableSort, TrackSortColumn, sort_playables, sort_tracks};
 pub use themes::ThemeKind;
 pub use views::{
     ActiveView, AuthStatus, Banner, InputMode, LoadPhase, ModalState, PaneCursor, PlayingContext,

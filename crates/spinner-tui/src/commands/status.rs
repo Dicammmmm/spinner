@@ -13,6 +13,9 @@ use crate::spotify::client::WebApiClient;
 use crate::store::config::AppConfig;
 use crate::store::keyring::KeyringTokenStore;
 
+const INITIAL_STATE_TIMEOUT_MS: u64 = 2_500;
+
+// Field names (`running`, `shuffle`) kept without `is_` for stable `--json` CLI output.
 #[derive(Debug, Serialize)]
 pub struct NowOutput {
     pub running: bool,
@@ -48,16 +51,41 @@ impl NowOutput {
     }
 }
 
-pub async fn run_now(json: bool) -> Result<(), ApiError> {
-    let output = match SoloistPlayer::attach_existing().await {
-        Ok(player) => {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            build_now_output(&player.playback_state().await?.unwrap_or_default())
-        }
-        Err(_) => NowOutput::idle(),
+pub async fn run_now(config: &AppConfig, json: bool) -> Result<(), ApiError> {
+    let mut soloist_running = false;
+    let mut soloist_pb: Option<PlaybackState> = None;
+    if let Ok(player) = SoloistPlayer::attach_existing().await {
+        soloist_running = true;
+        // Best-effort wait for initial state push; fall back to Web API or idle snapshot on timeout.
+        let _ = player
+            .wait_for_initial_state(Duration::from_millis(INITIAL_STATE_TIMEOUT_MS))
+            .await;
+        soloist_pb = player.playback_state().await?;
+    }
+    let output = if let Some(ref pb) = soloist_pb
+        && pb.item.is_some()
+    {
+        build_now_output(pb)
+    } else if let Some(web_pb) = fetch_web_playback_state(config).await
+        && web_pb.item.is_some()
+    {
+        build_now_output(&web_pb)
+    } else if soloist_running {
+        build_now_output(&soloist_pb.unwrap_or_default())
+    } else {
+        NowOutput::idle()
     };
     print_now_output(&output, json);
     Ok(())
+}
+
+async fn fetch_web_playback_state(config: &AppConfig) -> Option<PlaybackState> {
+    let cid = config.resolve_client_id()?;
+    let store = KeyringTokenStore::from_platform().ok()?;
+    let auth =
+        Arc::new(SpotifyAuth::try_new(cid, config.auth.redirect_port, Arc::new(store)).ok()?);
+    let client = WebApiClient::try_new(auth).ok()?;
+    client.fetch_web_playback_state().await.ok().flatten()
 }
 
 fn build_now_output(pb: &PlaybackState) -> NowOutput {

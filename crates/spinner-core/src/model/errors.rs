@@ -40,6 +40,8 @@ pub enum ApiError {
     Unauthorized,
     #[error("Spotify Premium is required for playback control")]
     PremiumRequired,
+    #[error("Spotify permissions updated — press [L] to re-authorize ({0})")]
+    InsufficientScope(String),
     #[error("Access denied: {0}")]
     Forbidden(String),
     #[error("Spotify-owned editorial playlists are unavailable on the Personal Web API tier")]

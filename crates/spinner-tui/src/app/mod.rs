@@ -1,6 +1,7 @@
 mod bridges;
 mod effect_spawners;
 mod effects;
+mod effects_catalog;
 mod input;
 mod mouse;
 
@@ -23,7 +24,7 @@ use crate::app::effects::{EffectContext, dispatch_effects};
 use crate::app::input::translate_terminal_event;
 use crate::media_controls::{MediaControlEvent, OsMediaControls};
 use crate::platform::{detect_monitor_orientation, system_prefers_animations};
-use crate::soloist::player::{SoloistNotification, SoloistPlayer};
+use crate::soloist::player::{SoloistNotification, SoloistPlayer, now_unix_ms};
 use crate::spotify::auth::{REFRESH_WARN_DAYS, SpotifyAuth, now_unix_secs};
 use crate::spotify::client::WebApiClient;
 use crate::store::config::AppConfig;
@@ -118,7 +119,7 @@ fn start_bridges(
     spawn_soloist_startup(
         tasks,
         (config, keyring_store),
-        (web_client, notify_tx, event_tx.clone()),
+        (web_client, notify_tx, event_tx.clone(), shutdown_rx.clone()),
     );
     media_controls
 }
@@ -201,7 +202,7 @@ async fn run_event_loop(
             .terminal_mut()
             .draw(|f| hit = crate::ui::draw(f, state))
             .map_err(|e| ApiError::PlayerUnavailable(format!("terminal draw failed: {e}")))?;
-        media_controls.sync(&state.playback);
+        media_controls.sync(&state.playback, state.now_ms);
         if state.should_quit {
             return Ok(());
         }
@@ -214,7 +215,10 @@ async fn run_event_loop(
                     dispatch_effects(reduce(state, action), ctx);
                 }
             }
-            _ = tick.tick() => dispatch_effects(reduce(state, Action::Tick { elapsed_ms: 125 }), ctx),
+            _ = tick.tick() => {
+                state.now_ms = now_unix_ms();
+                dispatch_effects(reduce(state, Action::Tick { elapsed_ms: 0 }), ctx);
+            }
             Some(app_ev) = event_rx.recv() => handle_app_event(app_ev, state, ctx),
         }
     }
@@ -256,7 +260,10 @@ fn detect_os_reduced_motion() -> bool {
 }
 
 fn build_initial_state(config: &AppConfig) -> AppState {
-    let mut state = AppState::default();
+    let mut state = AppState {
+        now_ms: now_unix_ms(),
+        ..AppState::default()
+    };
     let os_animated = !detect_os_reduced_motion();
     state.prefs.theme = ThemeKind::from_config(&config.ui.theme);
     state.prefs.no_color_locked = is_no_color_env();
@@ -265,6 +272,8 @@ fn build_initial_state(config: &AppConfig) -> AppState {
         RecordStyle::from_config(&config.ui.record_style, config.ui.ascii_only);
     state.prefs.toggles.os_default_animated = os_animated;
     state.prefs.animations = config.ui.animations.unwrap_or(os_animated);
+    state.prefs.marquee = config.ui.marquee;
+    state.prefs.show_queue_pane = config.ui.show_queue_pane;
     state.prefs.layout_orientation_mode =
         LayoutOrientationMode::from_config(&config.ui.layout_orientation);
     state.detected_orientation =

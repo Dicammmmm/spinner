@@ -1,5 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+const MAX_FN_KEY: u8 = 12;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyCodeSpec {
     Char(char),
@@ -57,6 +59,8 @@ impl KeySpec {
                 self.shift = false;
             } else if (c.is_ascii_uppercase() && self.shift) || !c.is_ascii_alphabetic() {
                 self.shift = false;
+            } else {
+                // Lowercase/uppercase without redundant shift stays unchanged.
             }
         }
         self
@@ -129,32 +133,33 @@ fn parse_single_char(trimmed: &str) -> Option<KeySpec> {
 
 fn split_modifiers_and_key(trimmed: &str) -> Option<(&str, bool, bool, bool)> {
     let segments: Vec<&str> = if let Some(prefix) = trimmed.strip_suffix("++") {
-        let mut v: Vec<&str> = if prefix.is_empty() {
+        let mut parts: Vec<&str> = if prefix.is_empty() {
             Vec::new()
         } else {
             prefix.split('+').collect()
         };
-        v.push("+");
-        v
+        parts.push("+");
+        parts
     } else {
         trimmed.split('+').collect()
     };
 
     let (key_str, mod_parts) = segments.split_last()?;
     let (mut ctrl, mut alt, mut shift) = (false, false, false);
-    for m in mod_parts {
-        match m.trim().to_ascii_lowercase().as_str() {
+    for modifier in mod_parts {
+        match modifier.trim().to_ascii_lowercase().as_str() {
             "ctrl" | "control" => ctrl = true,
             "alt" => alt = true,
             "shift" => shift = true,
+            // Reject unrecognized modifier tokens.
             _ => return None,
         }
     }
     Some((key_str.trim(), ctrl, alt, shift))
 }
 
-fn parse_key_code(k: &str, shift: &mut bool) -> Option<KeyCodeSpec> {
-    let lower = k.to_ascii_lowercase();
+fn parse_key_code(raw_key: &str, shift: &mut bool) -> Option<KeyCodeSpec> {
+    let lower = raw_key.to_ascii_lowercase();
     let code = match lower.as_str() {
         "space" => KeyCodeSpec::Space,
         "enter" | "return" => KeyCodeSpec::Enter,
@@ -173,15 +178,18 @@ fn parse_key_code(k: &str, shift: &mut bool) -> Option<KeyCodeSpec> {
         "pgup" | "pageup" => KeyCodeSpec::PageUp,
         "pgdn" | "pagedown" => KeyCodeSpec::PageDown,
         other if other.starts_with('f') && other.len() >= 2 => parse_fn_key(other)?,
-        _ if k.chars().count() == 1 => KeyCodeSpec::Char(k.chars().next()?),
+        _ if raw_key.chars().count() == 1 => KeyCodeSpec::Char(raw_key.chars().next()?),
+        // Reject unknown multi-character key names.
         _ => return None,
     };
     Some(code)
 }
 
 fn parse_fn_key(other: &str) -> Option<KeyCodeSpec> {
-    let n = other.get(1..)?.parse::<u8>().ok()?;
-    (1..=12).contains(&n).then_some(KeyCodeSpec::F(n))
+    let key_num = other.get(1..)?.parse::<u8>().ok()?;
+    (1..=MAX_FN_KEY)
+        .contains(&key_num)
+        .then_some(KeyCodeSpec::F(key_num))
 }
 
 impl Serialize for KeySpec {

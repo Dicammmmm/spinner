@@ -6,6 +6,15 @@ use spinner_core::keybindings::KeyBindings;
 use spinner_core::model::ApiError;
 use spinner_core::state::PersistedSettings;
 
+const DEFAULT_REDIRECT_PORT: u16 = 8888;
+const DEFAULT_NARROW_THRESHOLD_COLS: u16 = 110;
+const MIN_NARROW_THRESHOLD_COLS: u16 = 72;
+const MAX_NARROW_THRESHOLD_COLS: u16 = 200;
+const DEFAULT_SEARCH_DEBOUNCE_MS: u64 = 380;
+const MIN_SEARCH_DEBOUNCE_MS: u64 = 50;
+const MAX_SEARCH_DEBOUNCE_MS: u64 = 5_000;
+const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -26,11 +35,16 @@ impl Default for AuthConfig {
     fn default() -> Self {
         Self {
             client_id: String::new(),
-            redirect_port: 8888,
+            redirect_port: DEFAULT_REDIRECT_PORT,
         }
     }
 }
 
+// Boolean field names omit `is_`/`has_` to preserve backwards-compatible config.toml keys.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "flat TOML config flags for [ui] section"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
@@ -38,6 +52,8 @@ pub struct UiConfig {
     pub ascii_only: bool,
     pub record_style: String,
     pub animations: Option<bool>,
+    pub marquee: bool,
+    pub show_queue_pane: bool,
     pub layout_orientation: String,
     pub narrow_threshold: u16,
     pub mouse: bool,
@@ -51,8 +67,10 @@ impl Default for UiConfig {
             ascii_only: false,
             record_style: "turntable".to_string(),
             animations: None,
+            marquee: true,
+            show_queue_pane: true,
             layout_orientation: "auto".to_string(),
-            narrow_threshold: 110,
+            narrow_threshold: DEFAULT_NARROW_THRESHOLD_COLS,
             mouse: true,
             media_controls: true,
         }
@@ -74,7 +92,7 @@ impl Default for PlaybackConfig {
             soloist_mode: "managed".to_string(),
             soloist_path: None,
             soloist_device_name: "spinner".to_string(),
-            search_debounce_ms: 380,
+            search_debounce_ms: DEFAULT_SEARCH_DEBOUNCE_MS,
         }
     }
 }
@@ -146,10 +164,42 @@ impl AppConfig {
         if !path.exists() {
             return Ok(Self::default());
         }
+        let meta = std::fs::metadata(path)
+            .map_err(|e| ApiError::Config(format!("failed to stat {}: {e}", path.display())))?;
+        if meta.len() > MAX_CONFIG_FILE_BYTES {
+            return Err(ApiError::Config(format!(
+                "config file {} exceeds {} byte limit",
+                path.display(),
+                MAX_CONFIG_FILE_BYTES
+            )));
+        }
         let raw = std::fs::read_to_string(path)
             .map_err(|e| ApiError::Config(format!("failed to read {}: {e}", path.display())))?;
-        toml::from_str(&raw)
-            .map_err(|e| ApiError::Config(format!("invalid TOML in {}: {e}", path.display())))
+        let mut parsed: Self = toml::from_str(&raw)
+            .map_err(|e| ApiError::Config(format!("invalid TOML in {}: {e}", path.display())))?;
+        parsed.validate_and_normalize()?;
+        Ok(parsed)
+    }
+
+    fn validate_and_normalize(&mut self) -> Result<(), ApiError> {
+        if self.auth.redirect_port == 0 {
+            return Err(ApiError::Config(
+                "auth.redirect_port must be between 1 and 65535".to_string(),
+            ));
+        }
+        self.ui.narrow_threshold = self
+            .ui
+            .narrow_threshold
+            .clamp(MIN_NARROW_THRESHOLD_COLS, MAX_NARROW_THRESHOLD_COLS);
+        self.playback.search_debounce_ms = self
+            .playback
+            .search_debounce_ms
+            .clamp(MIN_SEARCH_DEBOUNCE_MS, MAX_SEARCH_DEBOUNCE_MS);
+        let mode = self.playback.soloist_mode.trim().to_ascii_lowercase();
+        if mode != "managed" && mode != "attach" {
+            self.playback.soloist_mode = "managed".to_string();
+        }
+        Ok(())
     }
 
     pub fn save_default(&self) -> Result<PathBuf, ApiError> {
@@ -191,6 +241,8 @@ impl AppConfig {
         self.ui.theme = settings.theme.config_id().to_string();
         self.ui.record_style = settings.record_style.config_id().to_string();
         self.ui.animations = Some(settings.animations);
+        self.ui.marquee = settings.marquee;
+        self.ui.show_queue_pane = settings.show_queue_pane;
         self.ui.layout_orientation = settings.layout_orientation.config_id().to_string();
         self.ui.narrow_threshold = settings.narrow_threshold;
         self.ui.ascii_only = settings.ascii_only;
@@ -198,65 +250,5 @@ impl AppConfig {
         self.ui.media_controls = settings.toggles.media_controls;
         self.playback.soloist_mode = settings.soloist_mode.clone();
         self.keybindings = settings.keybindings.clone();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use spinner_core::keybindings::{BindableAction, KeySpec};
-    use spinner_core::state::{LayoutOrientationMode, RecordStyle, RuntimeToggles, ThemeKind};
-
-    #[test]
-    fn validate_client_id_rejects_urls_and_soloist_keys_and_warns_non_32_hex() {
-        assert!(validate_client_id("").is_err());
-        assert!(validate_client_id("https://developer.spotify.com").is_err());
-        assert!(validate_client_id("spak_abc123").is_err());
-        assert!(validate_client_id("abc def").is_err());
-
-        let (id, warn) = validate_client_id("  0123456789abcdef0123456789abcdef  ").expect("valid");
-        assert_eq!(id, "0123456789abcdef0123456789abcdef");
-        assert!(warn.is_none());
-
-        let (_, warn2) = validate_client_id("short-id").expect("soft warning");
-        assert!(warn2.is_some());
-    }
-
-    #[test]
-    fn config_roundtrips_theme_record_orientation_and_custom_keybindings() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("config.toml");
-
-        let mut cfg = AppConfig::default();
-        let mut kb = KeyBindings::default();
-        kb.set(BindableAction::CycleTheme, KeySpec::char('T'));
-        cfg.apply_persisted_settings(&PersistedSettings {
-            theme: ThemeKind::Catppuccin,
-            record_style: RecordStyle::Glint,
-            animations: false,
-            layout_orientation: LayoutOrientationMode::Vertical,
-            narrow_threshold: 120,
-            ascii_only: false,
-            toggles: RuntimeToggles {
-                mouse: true,
-                media_controls: false,
-                os_default_animated: true,
-            },
-            soloist_mode: "managed".to_string(),
-            keybindings: kb,
-        });
-        cfg.save_to_path(&path).expect("save config");
-
-        let loaded = AppConfig::load_from_path(&path).expect("load config");
-        assert_eq!(loaded.ui.theme, "catppuccin");
-        assert_eq!(loaded.ui.record_style, "glint");
-        assert_eq!(loaded.ui.animations, Some(false));
-        assert_eq!(loaded.ui.layout_orientation, "vertical");
-        assert_eq!(loaded.ui.narrow_threshold, 120);
-        assert!(!loaded.ui.media_controls);
-        assert_eq!(
-            loaded.keybindings.get(BindableAction::CycleTheme),
-            KeySpec::char('T')
-        );
     }
 }

@@ -81,6 +81,10 @@
         New-Item -ItemType Directory -Path $installDir -Force | Out-Null
         $exeDest = Join-Path $installDir "spinner.exe"
         Copy-Item -Path $exeSource -Destination $exeDest -Force
+        $icoSource = Join-Path $extractDir "spinner.ico"
+        if (Test-Path $icoSource) {
+            Copy-Item -Path $icoSource -Destination (Join-Path $installDir "spinner.ico") -Force
+        }
 
         $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
         $entries = @()
@@ -103,6 +107,14 @@
 
         $installedVersion = & $exeDest --version
         Write-Host "Installed $installedVersion to $exeDest"
+        if (-not $env:SPINNER_NO_SHORTCUT) {
+            try {
+                & $exeDest shortcut install | Out-Null
+                Write-Host "Created Start Menu shortcut ('spinner'). Launch it from Start Menu to pin to your taskbar."
+            } catch {
+                Write-Host "Note: could not create Start Menu shortcut (run 'spinner shortcut install' later)."
+            }
+        }
         Write-Host "Run 'spinner setup' to complete first-time setup (Spotify Soloist is downloaded separately)."
         if (-not $alreadyInUserPath) {
             Write-Host "Open a new terminal if 'spinner' is not recognized in other windows."

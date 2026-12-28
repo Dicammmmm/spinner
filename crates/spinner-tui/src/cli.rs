@@ -40,4 +40,21 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Install or remove the Windows Start Menu shortcut (defaults to Windows Terminal).
+    Shortcut {
+        /// Action to perform: `install` or `remove`.
+        action: String,
+        /// Terminal host for `install`: `wt` (Windows Terminal, default) or `conhost`.
+        #[arg(long, default_value = "wt")]
+        host: String,
+    },
+    /// Check for and install the latest spinner release from GitHub Releases.
+    Update {
+        /// Check for updates without downloading or replacing spinner.exe.
+        #[arg(long)]
+        check: bool,
+        /// Install a specific release tag (e.g. `v0.0.2`).
+        #[arg(long)]
+        version: Option<String>,
+    },
 }

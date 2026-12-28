@@ -8,6 +8,8 @@ use crate::model::{
     StoredTokens, TokenStoreError, Track, UserProfile,
 };
 
+pub const MAX_PAGE_LIMIT: u32 = 100;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageRequest {
     pub offset: u32,
@@ -16,7 +18,17 @@ pub struct PageRequest {
 
 impl PageRequest {
     pub const fn new(offset: u32, limit: u32) -> Self {
-        Self { offset, limit }
+        let bounded_limit = if limit == 0 {
+            1
+        } else if limit > MAX_PAGE_LIMIT {
+            MAX_PAGE_LIMIT
+        } else {
+            limit
+        };
+        Self {
+            offset,
+            limit: bounded_limit,
+        }
     }
 }
 
@@ -79,6 +91,27 @@ pub trait Catalog: Send + Sync {
     ) -> impl Future<Output = Result<SearchResults, ApiError>> + Send;
 
     fn current_user(&self) -> impl Future<Output = Result<UserProfile, ApiError>> + Send;
+
+    fn album_detail(&self, album_id: &str) -> impl Future<Output = Result<Album, ApiError>> + Send;
+
+    fn save_to_library(&self, uris: &[String])
+    -> impl Future<Output = Result<(), ApiError>> + Send;
+
+    fn remove_from_library(
+        &self,
+        uris: &[String],
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+
+    fn check_library_contains(
+        &self,
+        uris: &[String],
+    ) -> impl Future<Output = Result<Vec<bool>, ApiError>> + Send;
+
+    fn add_items_to_playlist(
+        &self,
+        playlist_id: &str,
+        uris: &[String],
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
 }
 
 pub trait Player: Send + Sync {

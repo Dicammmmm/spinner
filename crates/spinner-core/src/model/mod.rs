@@ -3,6 +3,7 @@ pub mod entities;
 pub mod errors;
 pub mod paging;
 pub mod playback;
+pub mod playback_patch;
 
 pub use catalog::{Album, AlbumGroup, Artist, Show, UserProfile};
 pub use entities::{
@@ -15,3 +16,4 @@ pub use playback::{
     Device, PlayRequest, PlaybackRestrictions, PlaybackState, PlaybackStatus, RepeatMode,
     StoredTokens,
 };
+pub use playback_patch::PlaybackPatch;

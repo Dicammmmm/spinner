@@ -59,12 +59,33 @@ pub fn format_hh_mm_ss(total_secs: u64) -> String {
 }
 
 pub fn evaluate_token_age(days_since_authorized: i64) -> (CheckStatus, String, Option<String>) {
+    evaluate_token_age_with_hours(
+        days_since_authorized,
+        days_since_authorized.saturating_mul(24),
+    )
+}
+
+pub fn evaluate_token_age_with_hours(
+    days_since_authorized: i64,
+    hours_since_authorized: i64,
+) -> (CheckStatus, String, Option<String>) {
     if days_since_authorized >= REFRESH_WARN_DAYS {
         let remaining = (180 - days_since_authorized).max(0);
         (
             CheckStatus::Warn,
             format!("6-month Spotify login expires in {remaining} day(s)"),
             Some("Run `spinner setup --reauth` soon.".to_string()),
+        )
+    } else if days_since_authorized <= 0 {
+        let sub = if hours_since_authorized <= 0 {
+            "<1h".to_string()
+        } else {
+            format!("{hours_since_authorized}h")
+        };
+        (
+            CheckStatus::Pass,
+            format!("Token age 0d ({sub}) / 180d"),
+            None,
         )
     } else {
         (
@@ -174,6 +195,10 @@ pub async fn check_oauth(
     verify_stored_token(&store, auth).await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "straight-line OAuth token load, age check, and refresh probe"
+)]
 async fn verify_stored_token(
     store: &KeyringTokenStore,
     auth: Arc<SpotifyAuth>,
@@ -195,7 +220,11 @@ async fn verify_stored_token(
             );
         }
     };
-    let (st, msg, rem) = evaluate_token_age(tokens.days_since_authorized(now_unix_secs()));
+    let now = now_unix_secs();
+    let (st, msg, rem) = evaluate_token_age_with_hours(
+        tokens.days_since_authorized(now),
+        tokens.hours_since_authorized(now),
+    );
     match auth.valid_access_token().await {
         Ok(_) => (
             CheckResult::new("3. OAuth Token", st, msg).with_hint(rem),

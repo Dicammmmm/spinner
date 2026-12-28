@@ -1,29 +1,26 @@
-use crate::model::{PlayRequest, PlayableItem, PlaybackState};
+use crate::model::{PlayRequest, PlayableItem, PlaybackState, RepeatMode};
 use crate::reducer::ReducerCtx;
 use crate::reducer::playback::start_playing_item;
-use crate::state::{ActiveView, AppState, PlayingContext, PlaylistDetail};
+use crate::state::{ActiveView, BoundedMap, PlayingContext, PlaylistDetail};
 
-pub(crate) fn hydrate_sparse_item(state: &AppState, incoming: &mut PlaybackState) {
-    let Some(item) = incoming.item.as_mut() else {
-        return;
-    };
-    let uri = item.uri().to_string();
-    if !(item.name().is_empty() || item.duration_ms() == 0) {
-        return;
-    }
-    let Some(cached) = state.known_items_by_uri.get(&uri) else {
+pub(crate) fn hydrate_playable_item(
+    known_items: &BoundedMap<String, PlayableItem>,
+    item: &mut PlayableItem,
+) {
+    let key = item.uri().to_string();
+    let Some(cached) = known_items.get(&key) else {
         return;
     };
     match (item, cached) {
         (PlayableItem::Track(dst), PlayableItem::Track(src)) => {
             if dst.name.is_empty() {
-                dst.name = src.name.clone();
+                dst.name.clone_from(&src.name);
             }
             if dst.artists.is_empty() {
-                dst.artists = src.artists.clone();
+                dst.artists.clone_from(&src.artists);
             }
             if dst.album.name.is_empty() {
-                dst.album = src.album.clone();
+                dst.album.clone_from(&src.album);
             }
             if dst.duration_ms == 0 {
                 dst.duration_ms = src.duration_ms;
@@ -31,17 +28,31 @@ pub(crate) fn hydrate_sparse_item(state: &AppState, incoming: &mut PlaybackState
         }
         (PlayableItem::Episode(dst), PlayableItem::Episode(src)) => {
             if dst.name.is_empty() {
-                dst.name = src.name.clone();
+                dst.name.clone_from(&src.name);
             }
             if dst.show_name.is_empty() {
-                dst.show_name = src.show_name.clone();
+                dst.show_name.clone_from(&src.show_name);
             }
             if dst.duration_ms == 0 {
                 dst.duration_ms = src.duration_ms;
             }
         }
+        // Mismatched item variants (Track vs Episode) cannot hydrate each other.
         _ => {}
     }
+}
+
+pub(crate) fn hydrate_sparse_item(
+    known_items: &BoundedMap<String, PlayableItem>,
+    incoming: &mut PlaybackState,
+) {
+    let Some(item) = incoming.item.as_mut() else {
+        return;
+    };
+    if !(item.name().is_empty() || item.duration_ms() == 0) {
+        return;
+    }
+    hydrate_playable_item(known_items, item);
 }
 
 pub(crate) fn advance_list(ctx: &mut ReducerCtx<'_>, delta: isize) {
@@ -60,6 +71,13 @@ pub(crate) fn advance_list(ctx: &mut ReducerCtx<'_>, delta: isize) {
             album_uri,
             index,
         } => advance_album(ctx, (album_id, album_uri), (index, delta)),
+        PlayingContext::Artist { .. } => {
+            ctx.effects.push(if delta >= 0 {
+                crate::reducer::Effect::SkipNext
+            } else {
+                crate::reducer::Effect::SkipPrev
+            });
+        }
         PlayingContext::Show { show_id, index } => advance_show(ctx, show_id, (index, delta)),
         PlayingContext::SearchTracks { index } => advance_search_tracks(ctx, index, delta),
         PlayingContext::SearchEpisodes { index } => advance_search_episodes(ctx, index, delta),
@@ -67,17 +85,26 @@ pub(crate) fn advance_list(ctx: &mut ReducerCtx<'_>, delta: isize) {
     }
 }
 
-fn wrap_index(idx: usize, delta: isize, len: usize) -> Option<usize> {
+fn wrap_index(pos: (usize, isize), len: usize, repeat: RepeatMode) -> Option<usize> {
+    let (idx, delta) = pos;
     if len == 0 {
         return None;
     }
-    let i = isize::try_from(idx).ok()?;
-    let l = isize::try_from(len).ok()?;
-    usize::try_from((i + delta).rem_euclid(l)).ok()
+    let idx_isize = isize::try_from(idx).ok()?;
+    let len_isize = isize::try_from(len).ok()?;
+    let raw = idx_isize + delta;
+    if repeat == RepeatMode::Off {
+        if raw >= len_isize {
+            return None;
+        }
+        return usize::try_from(raw.max(0)).ok();
+    }
+    usize::try_from(raw.rem_euclid(len_isize)).ok()
 }
 
 fn advance_liked(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize) {
-    let Some(next) = wrap_index(index, delta, ctx.state.liked_page.items.len()) else {
+    let repeat = ctx.state.playback.repeat;
+    let Some(next) = wrap_index((index, delta), ctx.state.liked_page.items.len(), repeat) else {
         return;
     };
     let track = ctx.state.liked_page.items[next].clone();
@@ -105,7 +132,7 @@ fn advance_playlist(ctx: &mut ReducerCtx<'_>, ids: (String, String), pos: (usize
         )
         | None => return,
     };
-    let Some(next) = wrap_index(index, delta, items.len()) else {
+    let Some(next) = wrap_index((index, delta), items.len(), ctx.state.playback.repeat) else {
         return;
     };
     let item = items[next].clone();
@@ -118,6 +145,7 @@ fn advance_playlist(ctx: &mut ReducerCtx<'_>, ids: (String, String), pos: (usize
         context_uri: playlist_uri.clone(),
         offset_uri: Some(item.uri().to_string()),
         position_ms: item.resume_position_ms(),
+        shuffle: None,
     };
     let pctx = PlayingContext::Playlist {
         playlist_id,
@@ -133,7 +161,7 @@ fn advance_album(ctx: &mut ReducerCtx<'_>, ids: (String, String), pos: (usize, i
     let Some(page) = ctx.state.album_tracks.get(&album_id) else {
         return;
     };
-    let Some(next) = wrap_index(index, delta, page.items.len()) else {
+    let Some(next) = wrap_index((index, delta), page.items.len(), ctx.state.playback.repeat) else {
         return;
     };
     let track = page.items[next].clone();
@@ -146,6 +174,7 @@ fn advance_album(ctx: &mut ReducerCtx<'_>, ids: (String, String), pos: (usize, i
         context_uri: album_uri.clone(),
         offset_uri: Some(track.uri.clone()),
         position_ms: None,
+        shuffle: None,
     };
     let pctx = PlayingContext::Album {
         album_id,
@@ -160,7 +189,7 @@ fn advance_show(ctx: &mut ReducerCtx<'_>, show_id: String, pos: (usize, isize)) 
     let Some(page) = ctx.state.show_episodes.get(&show_id) else {
         return;
     };
-    let Some(next) = wrap_index(index, delta, page.items.len()) else {
+    let Some(next) = wrap_index((index, delta), page.items.len(), ctx.state.playback.repeat) else {
         return;
     };
     let ep = page.items[next].clone();
@@ -181,10 +210,11 @@ fn advance_show(ctx: &mut ReducerCtx<'_>, show_id: String, pos: (usize, isize)) 
 }
 
 fn advance_search_tracks(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize) {
-    let Some(next) = wrap_index(index, delta, ctx.state.search_results.tracks.items.len()) else {
+    let tracks = &ctx.state.search_results.tracks.items;
+    let Some(next) = wrap_index((index, delta), tracks.len(), ctx.state.playback.repeat) else {
         return;
     };
-    let track = ctx.state.search_results.tracks.items[next].clone();
+    let track = tracks[next].clone();
     let req = PlayRequest::Item {
         uri: track.uri.clone(),
         position_ms: None,
@@ -197,7 +227,11 @@ fn advance_search_tracks(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize) {
 }
 
 fn advance_search_episodes(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize) {
-    let Some(next) = wrap_index(index, delta, ctx.state.search_results.episodes.items.len()) else {
+    let Some(next) = wrap_index(
+        (index, delta),
+        ctx.state.search_results.episodes.items.len(),
+        ctx.state.playback.repeat,
+    ) else {
         return;
     };
     let ep = ctx.state.search_results.episodes.items[next].clone();
@@ -213,7 +247,11 @@ fn advance_search_episodes(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize)
 }
 
 fn advance_queue(ctx: &mut ReducerCtx<'_>, index: usize, delta: isize) {
-    let Some(next) = wrap_index(index, delta, ctx.state.queue_state.queue.len()) else {
+    let Some(next) = wrap_index(
+        (index, delta),
+        ctx.state.queue_state.queue.len(),
+        ctx.state.playback.repeat,
+    ) else {
         return;
     };
     let item = ctx.state.queue_state.queue[next].clone();

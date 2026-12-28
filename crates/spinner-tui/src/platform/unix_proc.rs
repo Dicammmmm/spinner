@@ -1,6 +1,9 @@
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+const TERM_GRACE_MS: u64 = 500;
+const TERM_POLL_MS: u64 = 25;
+
 pub fn is_pid_alive(pid: u32) -> bool {
     let Ok(pid_i32) = i32::try_from(pid) else {
         return false;
@@ -25,12 +28,12 @@ pub fn terminate_graceful(child: &mut Child) {
             libc::kill(pid_i32, libc::SIGTERM);
         }
     }
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + Duration::from_millis(TERM_GRACE_MS);
     while Instant::now() < deadline {
         if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(TERM_POLL_MS));
     }
     // Child ignored SIGTERM past 500 ms; force-kill and reap to prevent orphans.
     let _ = child.kill();

@@ -26,6 +26,7 @@ fn modal_scroll_theme_cycle_and_rebind_work() {
         state.prefs.keybindings.get(BindableAction::ToggleShuffle),
         KeySpec::char('z')
     );
+    // Effects emitted by SetRepeat are exercised in reducer_tests; here we verify state updates.
     let _ = reduce(&mut state, Action::SetRepeat(RepeatMode::Track));
     reduce(
         &mut state,

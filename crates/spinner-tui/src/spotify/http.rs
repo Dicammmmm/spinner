@@ -2,11 +2,42 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use spinner_core::model::{QuotaBucket, SearchResults};
+use spinner_core::model::{ApiError, QuotaBucket, SearchResults};
 
 const SEARCH_CACHE_MAX_ENTRIES: usize = 32;
 pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(300);
 const ETAG_CACHE_MAX_ENTRIES: usize = 64;
+pub const ETAG_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_API_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+pub async fn read_bounded_text(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    context: &str,
+) -> Result<String, ApiError> {
+    if let Some(len) = resp.content_length()
+        && u64::try_from(max_bytes).is_ok_and(|cap| len > cap)
+    {
+        return Err(ApiError::Network(format!(
+            "response from {context} exceeds {max_bytes} byte limit"
+        )));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ApiError::Network(format!("failed to read body from {context}: {e}")))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ApiError::Network(format!(
+                "response from {context} exceeds {max_bytes} byte limit"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf)
+        .map_err(|e| ApiError::Decode(format!("invalid UTF-8 from {context}: {e}")))
+}
 
 #[derive(Default)]
 pub struct SearchLruCache {
@@ -50,6 +81,7 @@ impl SearchLruCache {
 pub struct EtagCache {
     order: VecDeque<String>,
     entries: HashMap<String, (String, String)>,
+    total_bytes: usize,
 }
 
 impl EtagCache {
@@ -58,13 +90,29 @@ impl EtagCache {
     }
 
     pub fn insert(&mut self, key: String, entry: (String, String)) {
-        self.order.retain(|k| k != &key);
-        while self.entries.len() >= ETAG_CACHE_MAX_ENTRIES {
+        let entry_bytes = entry.0.len().saturating_add(entry.1.len());
+        if entry_bytes > ETAG_CACHE_MAX_BYTES {
+            return;
+        }
+        if let Some(prev) = self.entries.remove(&key) {
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(prev.0.len().saturating_add(prev.1.len()));
+            self.order.retain(|k| k != &key);
+        }
+        while self.entries.len() >= ETAG_CACHE_MAX_ENTRIES
+            || self.total_bytes.saturating_add(entry_bytes) > ETAG_CACHE_MAX_BYTES
+        {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            self.entries.remove(&oldest);
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.total_bytes = self
+                    .total_bytes
+                    .saturating_sub(removed.0.len().saturating_add(removed.1.len()));
+            }
         }
+        self.total_bytes = self.total_bytes.saturating_add(entry_bytes);
         self.order.push_back(key.clone());
         self.entries.insert(key, entry);
     }
@@ -72,6 +120,24 @@ impl EtagCache {
     pub fn clear(&mut self) {
         self.order.clear();
         self.entries.clear();
+        self.total_bytes = 0;
+    }
+
+    pub fn invalidate_prefix(&mut self, prefix: &str) {
+        self.entries.retain(|k, v| {
+            let keep = !k.starts_with(prefix);
+            if !keep {
+                self.total_bytes = self
+                    .total_bytes
+                    .saturating_sub(v.0.len().saturating_add(v.1.len()));
+            }
+            keep
+        });
+        self.order.retain(|k| !k.starts_with(prefix));
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
     }
 }
 
@@ -114,10 +180,16 @@ pub fn etag_cache_key(path: &str, query: &[(&str, String)]) -> String {
     format!("{path}?{}", parts.join("&"))
 }
 
-pub fn classify_forbidden(path: &str, body: &str) -> spinner_core::model::ApiError {
+pub fn classify_forbidden(path: &str, body: &str) -> ApiError {
     if body.contains("PREMIUM_REQUIRED") {
-        spinner_core::model::ApiError::PremiumRequired
+        ApiError::PremiumRequired
+    } else if body
+        .to_ascii_lowercase()
+        .contains("insufficient client scope")
+        || body.contains("INSUFFICIENT_SCOPE")
+    {
+        ApiError::InsufficientScope(path.to_string())
     } else {
-        spinner_core::model::ApiError::Forbidden(format!("HTTP 403 on {path}"))
+        ApiError::Forbidden(format!("HTTP 403 on {path}"))
     }
 }

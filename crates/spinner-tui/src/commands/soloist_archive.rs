@@ -1,8 +1,41 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::SystemTime;
+use std::process::{Command, ExitStatus};
+use std::time::{Duration, Instant, SystemTime};
 
 use spinner_core::model::ApiError;
+
+const ARCHIVE_EXTRACT_TIMEOUT_SECS: u64 = 60;
+const PROCESS_POLL_INTERVAL_MS: u64 = 25;
+
+pub fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+    label: &str,
+) -> Result<ExitStatus, ApiError> {
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| ApiError::Config(format!("failed to run {label}: {e}")))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| ApiError::Config(format!("failed waiting on {label}: {e}")))?
+        {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            // Timed out; force-kill and reap child to avoid orphaned processes.
+            let _ = child.kill();
+            // Reap exit status after forced kill.
+            let _ = child.wait();
+            return Err(ApiError::Config(format!(
+                "{label} timed out after {}s",
+                timeout.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(PROCESS_POLL_INTERVAL_MS));
+    }
+}
 
 pub fn find_binary_recursive(dir: &Path, binary_name: &str, max_depth: usize) -> Option<PathBuf> {
     let entries = std::fs::read_dir(dir).ok()?;
@@ -23,6 +56,8 @@ pub fn find_binary_recursive(dir: &Path, binary_name: &str, max_depth: usize) ->
             }
         } else if path.is_dir() && max_depth > 0 {
             subdirs.push(path);
+        } else {
+            // Skip symlinks, special files, and directories beyond max_depth.
         }
     }
     for sub in subdirs {
@@ -46,14 +81,10 @@ pub fn extract_zip(source: &Path, dest: &Path) -> Result<(), ApiError> {
 
 #[cfg(target_os = "windows")]
 fn extract_zip_windows(source: &Path, dest: &Path) -> Result<(), ApiError> {
-    let tar_ok = Command::new("tar")
-        .arg("-xf")
-        .arg(source)
-        .arg("-C")
-        .arg(dest)
-        .status()
-        .is_ok_and(|s| s.success());
-    if tar_ok {
+    let timeout = Duration::from_secs(ARCHIVE_EXTRACT_TIMEOUT_SECS);
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-xf").arg(source).arg("-C").arg(dest);
+    if run_command_with_timeout(tar_cmd, timeout, "tar").is_ok_and(|s| s.success()) {
         return Ok(());
     }
     let src_escaped = source.display().to_string().replace('\'', "''");
@@ -61,47 +92,35 @@ fn extract_zip_windows(source: &Path, dest: &Path) -> Result<(), ApiError> {
     let ps_cmd = format!(
         "Expand-Archive -LiteralPath '{src_escaped}' -DestinationPath '{dst_escaped}' -Force"
     );
-    let status = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
-        .status()
-        .map_err(|e| ApiError::Config(format!("failed to run PowerShell Expand-Archive: {e}")))?;
+    let mut ps = Command::new("powershell");
+    ps.args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd]);
+    let status = run_command_with_timeout(ps, timeout, "PowerShell Expand-Archive")?;
     check_extract_status(status, source)
 }
 
 #[cfg(not(target_os = "windows"))]
 fn extract_zip_unix(source: &Path, dest: &Path) -> Result<(), ApiError> {
-    let unzip_ok = Command::new("unzip")
-        .arg("-oq")
-        .arg(source)
-        .arg("-d")
-        .arg(dest)
-        .status()
-        .is_ok_and(|s| s.success());
-    if unzip_ok {
+    let timeout = Duration::from_secs(ARCHIVE_EXTRACT_TIMEOUT_SECS);
+    let mut unzip_cmd = Command::new("unzip");
+    unzip_cmd.arg("-oq").arg(source).arg("-d").arg(dest);
+    if run_command_with_timeout(unzip_cmd, timeout, "unzip").is_ok_and(|s| s.success()) {
         return Ok(());
     }
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(source)
-        .arg("-C")
-        .arg(dest)
-        .status()
-        .map_err(|e| ApiError::Config(format!("failed to extract archive with tar: {e}")))?;
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-xf").arg(source).arg("-C").arg(dest);
+    let status = run_command_with_timeout(tar_cmd, timeout, "tar")?;
     check_extract_status(status, source)
 }
 
 pub fn extract_tar_gz(source: &Path, dest: &Path) -> Result<(), ApiError> {
-    let status = Command::new("tar")
-        .arg("-xzf")
-        .arg(source)
-        .arg("-C")
-        .arg(dest)
-        .status()
-        .map_err(|e| ApiError::Config(format!("failed to run tar: {e}")))?;
+    let timeout = Duration::from_secs(ARCHIVE_EXTRACT_TIMEOUT_SECS);
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-xzf").arg(source).arg("-C").arg(dest);
+    let status = run_command_with_timeout(tar_cmd, timeout, "tar")?;
     check_extract_status(status, source)
 }
 
-fn check_extract_status(status: std::process::ExitStatus, source: &Path) -> Result<(), ApiError> {
+fn check_extract_status(status: ExitStatus, source: &Path) -> Result<(), ApiError> {
     if status.success() {
         Ok(())
     } else {

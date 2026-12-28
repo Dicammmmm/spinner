@@ -1,3 +1,13 @@
+pub(crate) fn cycle_slice_next<T: Copy + PartialEq>(all: &[T], current: T) -> T {
+    let idx = all.iter().position(|item| *item == current).unwrap_or(0);
+    all[(idx + 1) % all.len()]
+}
+
+pub(crate) fn cycle_slice_prev<T: Copy + PartialEq>(all: &[T], current: T) -> T {
+    let idx = all.iter().position(|item| *item == current).unwrap_or(0);
+    all[(idx + all.len() - 1) % all.len()]
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LayoutOrientationMode {
     #[default]
@@ -10,13 +20,11 @@ impl LayoutOrientationMode {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Horizontal, Self::Vertical];
 
     pub fn next(self) -> Self {
-        let idx = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
+        cycle_slice_next(&Self::ALL, self)
     }
 
     pub fn prev(self) -> Self {
-        let idx = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
-        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+        cycle_slice_prev(&Self::ALL, self)
     }
 
     pub fn config_id(self) -> &'static str {
@@ -39,6 +47,7 @@ impl LayoutOrientationMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "horizontal" | "landscape" | "side-by-side" => Self::Horizontal,
             "vertical" | "portrait" | "stacked" => Self::Vertical,
+            // Default unrecognized orientation strings to Auto.
             _ => Self::Auto,
         }
     }
@@ -65,6 +74,8 @@ pub enum SettingRow {
     Theme,
     RecordStyle,
     Animations,
+    Marquee,
+    QueuePane,
     LayoutOrientation,
     NarrowThreshold,
     AsciiOnly,
@@ -75,10 +86,12 @@ pub enum SettingRow {
 }
 
 impl SettingRow {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Theme,
         Self::RecordStyle,
         Self::Animations,
+        Self::Marquee,
+        Self::QueuePane,
         Self::LayoutOrientation,
         Self::NarrowThreshold,
         Self::AsciiOnly,
@@ -92,7 +105,9 @@ impl SettingRow {
         match self {
             Self::Theme => "Theme",
             Self::RecordStyle => "Record Style",
-            Self::Animations => "Animations",
+            Self::Animations => "Record Animation",
+            Self::Marquee => "Text Marquee",
+            Self::QueuePane => "Queue Side Pane",
             Self::LayoutOrientation => "Pane Layout",
             Self::NarrowThreshold => "Narrow Threshold",
             Self::AsciiOnly => "ASCII Only",
@@ -124,13 +139,11 @@ impl RecordStyle {
     ];
 
     pub fn next(self) -> Self {
-        let idx = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
+        cycle_slice_next(&Self::ALL, self)
     }
 
     pub fn prev(self) -> Self {
-        let idx = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
-        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+        cycle_slice_prev(&Self::ALL, self)
     }
 
     pub fn config_id(self) -> &'static str {
@@ -173,6 +186,7 @@ impl RecordStyle {
             "vinyl" => Self::Vinyl,
             "glint" => Self::Glint,
             "ascii" => Self::Ascii,
+            // Default unrecognized record styles to Turntable.
             _ => Self::Turntable,
         }
     }

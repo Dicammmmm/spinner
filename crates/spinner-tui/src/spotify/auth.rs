@@ -57,6 +57,10 @@ pub struct SpotifyAuth {
     refresh_lock: Mutex<()>,
 }
 
+use crate::spotify::http::{MAX_API_RESPONSE_BYTES, read_bounded_text};
+
+const AUTH_HTTP_TIMEOUT_SECS: u64 = 20;
+
 impl SpotifyAuth {
     pub fn try_new(
         client_id: String,
@@ -83,7 +87,7 @@ impl SpotifyAuth {
     ) -> Result<Self, ApiError> {
         let (endpoints, store) = endpoints_store;
         let http = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(AUTH_HTTP_TIMEOUT_SECS))
             .build()
             .map_err(|e| ApiError::Network(format!("failed to build HTTP client: {e}")))?;
         Ok(Self {
@@ -164,10 +168,7 @@ impl SpotifyAuth {
         resp: reqwest::Response,
     ) -> Result<StoredTokens, ApiError> {
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| ApiError::Network(format!("failed to read token response: {e}")))?;
+        let body = read_bounded_text(resp, MAX_API_RESPONSE_BYTES, "token exchange").await?;
         if !status.is_success() {
             if status.as_u16() == 400
                 && let Ok(err) = serde_json::from_str::<OAuthErrorResponse>(&body)
@@ -238,20 +239,13 @@ impl SpotifyAuth {
         self.finish_refresh_tokens(resp, current).await
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "straight-line OAuth refresh response handling"
-    )]
     async fn finish_refresh_tokens(
         &self,
         resp: reqwest::Response,
         current: &StoredTokens,
     ) -> Result<StoredTokens, ApiError> {
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| ApiError::Network(format!("failed to read refresh response: {e}")))?;
+        let body = read_bounded_text(resp, MAX_API_RESPONSE_BYTES, "token refresh").await?;
         if status.as_u16() == 400
             && let Ok(err) = serde_json::from_str::<OAuthErrorResponse>(&body)
             && err.error == "invalid_grant"

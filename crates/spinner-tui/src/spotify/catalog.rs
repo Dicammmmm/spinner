@@ -1,59 +1,37 @@
 use std::time::Instant;
 
 use spinner_core::model::{
-    Album, ApiError, Artist, CursorPage, Episode, Page, PlayableItem, PlaylistSummary, QuotaBucket,
-    SearchResults, Show, Track, UserProfile,
+    Album, ApiError, Artist, BestMatch, CursorPage, Episode, Page, PlayableItem, PlaylistSummary,
+    QuotaBucket, SearchResults, Show, Track, UserProfile,
 };
 use spinner_core::ports::{ArtistAlbumsQuery, Catalog, PageRequest};
 
 use crate::spotify::client::WebApiClient;
-use crate::spotify::convert::{parse_best_match, parse_playable_value};
+use crate::spotify::convert::parse_best_match;
 use crate::spotify::dto::{
-    RawAlbumFull, RawEpisode, RawFollowedArtistsResponse, RawPage, RawPlaylist,
-    RawPlaylistItemsPage, RawSavedShowsPage, RawSearchResponse, RawTrack, RawUserProfile,
-    SavedTracksPage,
+    RawAlbumFull, RawEpisode, RawFollowedArtistsResponse, RawPage, RawSearchResponse, RawTrack,
+    RawUserProfile,
 };
 use crate::spotify::http::lock_unpoisoned;
 
+const MAX_STANDARD_PAGE_LIMIT: u32 = 50;
+const MAX_ARTIST_ALBUMS_LIMIT: u32 = 10;
+const MAX_SEARCH_LIMIT: u32 = 10;
+const MIN_SEARCH_QUERY_LEN: usize = 2;
+
+fn extract_best_match(raw: Option<serde_json::Value>) -> Option<BestMatch> {
+    let container = raw?;
+    let first = container.get("items")?.as_array()?.first()?;
+    parse_best_match(first.clone())
+}
+
 impl Catalog for WebApiClient {
     async fn liked_tracks(&self, page: PageRequest) -> Result<Page<Track>, ApiError> {
-        let clamped = page.limit.clamp(1, 50);
-        let q = [
-            ("limit", clamped.to_string()),
-            ("offset", page.offset.to_string()),
-        ];
-        let raw: SavedTracksPage = self
-            .get_json(QuotaBucket::Catalog, ("/v1/me/tracks", &q))
-            .await?;
-        let items = raw
-            .items
-            .into_iter()
-            .filter_map(|e| e.track)
-            .map(Into::into)
-            .collect();
-        Ok(Page {
-            items,
-            total: raw.total,
-            offset: raw.offset,
-            limit: raw.limit,
-        })
+        self.fetch_liked_tracks(page).await
     }
 
     async fn user_playlists(&self, page: PageRequest) -> Result<Page<PlaylistSummary>, ApiError> {
-        let clamped = page.limit.clamp(1, 50);
-        let raw: RawPage<RawPlaylist> = self
-            .get_json(
-                QuotaBucket::Catalog,
-                (
-                    "/v1/me/playlists",
-                    &[
-                        ("limit", clamped.to_string()),
-                        ("offset", page.offset.to_string()),
-                    ],
-                ),
-            )
-            .await?;
-        Ok(raw.into_page())
+        self.fetch_user_playlists(page).await
     }
 
     async fn playlist_items(
@@ -61,38 +39,7 @@ impl Catalog for WebApiClient {
         playlist_id: &str,
         page: PageRequest,
     ) -> Result<Page<PlayableItem>, ApiError> {
-        let clamped = page.limit.clamp(1, 100);
-        let path = format!("/v1/playlists/{playlist_id}/items");
-        let res: Result<RawPlaylistItemsPage, ApiError> = self
-            .get_json(
-                QuotaBucket::Catalog,
-                (
-                    &path,
-                    &[
-                        ("limit", clamped.to_string()),
-                        ("offset", page.offset.to_string()),
-                        ("additional_types", "track,episode".to_string()),
-                    ],
-                ),
-            )
-            .await;
-        let raw = match res {
-            Ok(r) => r,
-            Err(ApiError::NotFound) => return Err(ApiError::EditorialPlaylistUnavailable),
-            Err(e) => return Err(e),
-        };
-        let items = raw
-            .items
-            .into_iter()
-            .filter_map(|entry| entry.item.or(entry.track))
-            .filter_map(parse_playable_value)
-            .collect();
-        Ok(Page {
-            items,
-            total: raw.total,
-            offset: raw.offset,
-            limit: raw.limit,
-        })
+        self.fetch_playlist_items(playlist_id, page).await
     }
 
     async fn followed_artists(
@@ -100,7 +47,7 @@ impl Catalog for WebApiClient {
         after: Option<&str>,
         limit: u32,
     ) -> Result<CursorPage<Artist>, ApiError> {
-        let clamped = limit.clamp(1, 50);
+        let clamped = limit.clamp(1, MAX_STANDARD_PAGE_LIMIT);
         let mut query = vec![
             ("type", "artist".to_string()),
             ("limit", clamped.to_string()),
@@ -120,7 +67,7 @@ impl Catalog for WebApiClient {
     }
 
     async fn artist_albums(&self, query: ArtistAlbumsQuery<'_>) -> Result<Page<Album>, ApiError> {
-        let clamped = query.page.limit.clamp(1, 10);
+        let clamped = query.page.limit.clamp(1, MAX_ARTIST_ALBUMS_LIMIT);
         let include_groups = if query.groups.is_empty() {
             "album,single,compilation,appears_on".to_string()
         } else {
@@ -153,7 +100,7 @@ impl Catalog for WebApiClient {
         album_id: &str,
         page: PageRequest,
     ) -> Result<Page<Track>, ApiError> {
-        let clamped = page.limit.clamp(1, 50);
+        let clamped = page.limit.clamp(1, MAX_STANDARD_PAGE_LIMIT);
         let path = format!("/v1/albums/{album_id}/tracks");
         let raw: RawPage<RawTrack> = self
             .get_json(
@@ -191,30 +138,7 @@ impl Catalog for WebApiClient {
     }
 
     async fn saved_shows(&self, page: PageRequest) -> Result<Page<Show>, ApiError> {
-        let clamped = page.limit.clamp(1, 50);
-        let raw: RawSavedShowsPage = self
-            .get_json(
-                QuotaBucket::Catalog,
-                (
-                    "/v1/me/shows",
-                    &[
-                        ("limit", clamped.to_string()),
-                        ("offset", page.offset.to_string()),
-                    ],
-                ),
-            )
-            .await?;
-        Ok(Page {
-            items: raw
-                .items
-                .into_iter()
-                .filter_map(|e| e.show)
-                .map(Into::into)
-                .collect(),
-            total: raw.total,
-            offset: raw.offset,
-            limit: raw.limit,
-        })
+        self.fetch_saved_shows(page).await
     }
 
     async fn show_episodes(
@@ -222,7 +146,7 @@ impl Catalog for WebApiClient {
         show_id: &str,
         page: PageRequest,
     ) -> Result<Page<Episode>, ApiError> {
-        let clamped = page.limit.clamp(1, 50);
+        let clamped = page.limit.clamp(1, MAX_STANDARD_PAGE_LIMIT);
         let path = format!("/v1/shows/{show_id}/episodes");
         let raw: RawPage<RawEpisode> = self
             .get_json(
@@ -256,13 +180,13 @@ impl Catalog for WebApiClient {
 
     async fn search(&self, query: &str, limit: u32) -> Result<SearchResults, ApiError> {
         let normalized = query.trim().to_lowercase();
-        if normalized.len() < 2 {
+        if normalized.len() < MIN_SEARCH_QUERY_LEN {
             return Ok(SearchResults::default());
         }
         if let Some(cached) = lock_unpoisoned(&self.search_cache).get(&normalized, Instant::now()) {
             return Ok(cached);
         }
-        let clamped = limit.clamp(1, 10);
+        let clamped = limit.clamp(1, MAX_SEARCH_LIMIT);
         let types = "track,artist,album,playlist,show,episode".to_string();
         let q_params = [
             ("q", query.trim().to_string()),
@@ -273,9 +197,7 @@ impl Catalog for WebApiClient {
         let raw: RawSearchResponse = self
             .get_json(QuotaBucket::Search, ("/v1/search", &q_params))
             .await?;
-        let best_match = raw
-            .best_match
-            .and_then(|v| parse_best_match(v.get("items")?.as_array()?.first()?.clone()));
+        let best_match = extract_best_match(raw.best_match);
         let results = SearchResults {
             best_match,
             tracks: raw.tracks.unwrap_or_default().into_page(),
@@ -296,5 +218,31 @@ impl Catalog for WebApiClient {
             id: raw.id,
             display_name: raw.display_name,
         })
+    }
+
+    async fn album_detail(&self, album_id: &str) -> Result<Album, ApiError> {
+        let path = format!("/v1/albums/{album_id}");
+        let raw: RawAlbumFull = self.get_json(QuotaBucket::Catalog, (&path, &[])).await?;
+        Ok(raw.into())
+    }
+
+    async fn save_to_library(&self, uris: &[String]) -> Result<(), ApiError> {
+        self.save_uris_to_library(uris).await
+    }
+
+    async fn remove_from_library(&self, uris: &[String]) -> Result<(), ApiError> {
+        self.remove_uris_from_library(uris).await
+    }
+
+    async fn check_library_contains(&self, uris: &[String]) -> Result<Vec<bool>, ApiError> {
+        self.check_uris_in_library(uris).await
+    }
+
+    async fn add_items_to_playlist(
+        &self,
+        playlist_id: &str,
+        uris: &[String],
+    ) -> Result<(), ApiError> {
+        self.append_items_to_playlist(playlist_id, uris).await
     }
 }

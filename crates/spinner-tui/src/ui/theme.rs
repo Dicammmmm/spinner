@@ -219,6 +219,7 @@ mod tests {
     fn as_rgb(c: Option<Color>) -> Option<(u8, u8, u8)> {
         match c {
             Some(Color::Rgb(r, g, b)) => Some((r, g, b)),
+            // Non-RGB terminal colors have no RGB triple to compare.
             _ => None,
         }
     }

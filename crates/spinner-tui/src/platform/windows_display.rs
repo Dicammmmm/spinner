@@ -13,7 +13,7 @@ pub fn system_prefers_animations() -> bool {
     let enabled_ptr: *mut i32 = &mut enabled;
     #[expect(unsafe_code, reason = "Query Windows client-area animation preference")]
     // SAFETY: `enabled_ptr` points to a valid stack `i32` for the duration of the call.
-    let res = unsafe {
+    let spi_result = unsafe {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
             0,
@@ -21,7 +21,11 @@ pub fn system_prefers_animations() -> bool {
             Default::default(),
         )
     };
-    if res.is_ok() { enabled != 0 } else { true }
+    if spi_result.is_ok() {
+        enabled != 0
+    } else {
+        true
+    }
 }
 
 pub fn detect_monitor_orientation() -> Option<DetectedOrientation> {

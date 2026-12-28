@@ -5,6 +5,10 @@ use crate::state::{
     ActiveView, AppState, InputMode, LoadPhase, ModalState, SearchBucket, SearchDrillState,
 };
 
+const MIN_SEARCH_QUERY_LEN: usize = 2;
+const SEARCH_DEBOUNCE_TICKS: u8 = 3;
+const DRILL_DEBOUNCE_TICKS: u8 = 2;
+
 pub(crate) fn enter_search(state: &mut AppState) {
     state.modal = ModalState::None;
     state.input_mode = InputMode::Search;
@@ -40,7 +44,7 @@ pub(crate) fn tick_debounces(ctx: &mut ReducerCtx<'_>) {
         if left <= 1 {
             ctx.state.search_debounce_ticks_left = None;
             let trimmed = ctx.state.search_query.trim().to_string();
-            if trimmed.len() >= 2 {
+            if trimmed.len() >= MIN_SEARCH_QUERY_LEN {
                 ctx.state.search_phase = LoadPhase::Loading;
                 ctx.effects.push(Effect::RunSearch {
                     seq: ctx.state.search_seq,
@@ -61,13 +65,31 @@ pub(crate) fn tick_debounces(ctx: &mut ReducerCtx<'_>) {
     }
 }
 
+pub(crate) fn update_search_preview(state: &mut AppState) {
+    if let Some(summary_item) = selected_summary_item(state) {
+        state.drill_debounce_ticks_left = None;
+        state.search_drill = SearchDrillState::Summary(Box::new(summary_item));
+        return;
+    }
+    if selected_drill_target(state).is_some() {
+        schedule_search_drill(state);
+    } else {
+        state.drill_debounce_ticks_left = None;
+        state.search_drill = SearchDrillState::Empty;
+    }
+}
+
 pub(crate) fn schedule_search_drill(state: &mut AppState) {
     state.search_drill_seq = state.search_drill_seq.wrapping_add(1);
-    state.drill_debounce_ticks_left = Some(2);
+    state.drill_debounce_ticks_left = Some(DRILL_DEBOUNCE_TICKS);
 }
 
 pub(crate) fn trigger_search_drill_now(ctx: &mut ReducerCtx<'_>) {
     ctx.state.drill_debounce_ticks_left = None;
+    if let Some(summary_item) = selected_summary_item(ctx.state) {
+        ctx.state.search_drill = SearchDrillState::Summary(Box::new(summary_item));
+        return;
+    }
     let Some((kind, id, uri, title)) = selected_drill_target(ctx.state) else {
         ctx.state.search_drill = SearchDrillState::Empty;
         return;
@@ -83,12 +105,43 @@ pub(crate) fn trigger_search_drill_now(ctx: &mut ReducerCtx<'_>) {
     });
 }
 
+fn selected_summary_item(state: &AppState) -> Option<crate::model::PlayableItem> {
+    let row = state.pane_cursors[1].selected;
+    match state.search_bucket {
+        SearchBucket::TopMatch => match state.search_results.best_match.as_ref()? {
+            BestMatch::Track(t) => Some(crate::model::PlayableItem::Track(t.clone())),
+            BestMatch::Episode(e) => Some(crate::model::PlayableItem::Episode(e.clone())),
+            BestMatch::Artist(_)
+            | BestMatch::Album(_)
+            | BestMatch::Playlist(_)
+            | BestMatch::Show(_) => None,
+        },
+        SearchBucket::Tracks => state
+            .visible_search_tracks()
+            .get(row)
+            .copied()
+            .cloned()
+            .map(crate::model::PlayableItem::Track),
+        SearchBucket::Episodes => state
+            .search_results
+            .episodes
+            .items
+            .get(row)
+            .cloned()
+            .map(crate::model::PlayableItem::Episode),
+        SearchBucket::Artists
+        | SearchBucket::Albums
+        | SearchBucket::Playlists
+        | SearchBucket::Shows => None,
+    }
+}
+
 pub(crate) fn on_search_char(state: &mut AppState, ch: char) {
     state.search_query.push(ch);
     state.active_view = ActiveView::Search;
     state.search_seq = state.search_seq.wrapping_add(1);
-    state.search_debounce_ticks_left = Some(3);
-    if state.search_query.trim().len() < 2 {
+    state.search_debounce_ticks_left = Some(SEARCH_DEBOUNCE_TICKS);
+    if state.search_query.trim().len() < MIN_SEARCH_QUERY_LEN {
         reset_search_results(state);
     }
 }
@@ -96,10 +149,10 @@ pub(crate) fn on_search_char(state: &mut AppState, ch: char) {
 pub(crate) fn on_search_backspace(state: &mut AppState) {
     state.search_query.pop();
     state.search_seq = state.search_seq.wrapping_add(1);
-    if state.search_query.trim().len() < 2 {
+    if state.search_query.trim().len() < MIN_SEARCH_QUERY_LEN {
         reset_search_results(state);
     } else {
-        state.search_debounce_ticks_left = Some(3);
+        state.search_debounce_ticks_left = Some(SEARCH_DEBOUNCE_TICKS);
     }
     state.pane_cursors[1].reset();
     state.pane_cursors[2].reset();
@@ -116,10 +169,11 @@ fn reset_search_results(state: &mut AppState) {
 pub(crate) fn on_search_submit(ctx: &mut ReducerCtx<'_>) {
     let trimmed = ctx.state.search_query.trim().to_string();
     if ctx.state.search_debounce_ticks_left.is_some()
-        || (trimmed.len() >= 2 && ctx.state.search_results == SearchResults::default())
+        || (trimmed.len() >= MIN_SEARCH_QUERY_LEN
+            && ctx.state.search_results == SearchResults::default())
     {
         ctx.state.search_debounce_ticks_left = None;
-        if trimmed.len() >= 2 {
+        if trimmed.len() >= MIN_SEARCH_QUERY_LEN {
             ctx.state.search_phase = LoadPhase::Loading;
             ctx.effects.push(Effect::RunSearch {
                 seq: ctx.state.search_seq,
@@ -157,7 +211,7 @@ pub(crate) fn on_search_results_loaded(state: &mut AppState, seq: u64, results: 
     state.search_results = results;
     state.pane_cursors[1].reset();
     state.pane_cursors[2].reset();
-    state.search_drill = SearchDrillState::Empty;
+    update_search_preview(state);
 }
 
 fn selected_drill_target(state: &AppState) -> Option<(SearchDrillKind, String, String, String)> {

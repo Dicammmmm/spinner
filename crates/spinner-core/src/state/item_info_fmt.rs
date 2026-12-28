@@ -1,6 +1,10 @@
-use crate::model::{Album, Artist, BestMatch, Episode, PlayableItem, PlaylistSummary, Show, Track};
+use crate::model::{BestMatch, PlayableItem, Track};
 use crate::state::app_state::AppState;
-use crate::state::views::{ActiveView, SearchBucket, SearchDrillState};
+use crate::state::item_info_extra::{
+    append_live_playback_fields, fmt_dur, info_from_album, info_from_artist, info_from_episode,
+    info_from_playlist, info_from_show,
+};
+use crate::state::views::{ActiveView, SearchBucket};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemInfo {
@@ -10,23 +14,41 @@ pub struct ItemInfo {
 }
 
 impl AppState {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "flat exhaustive ActiveView selection info lookup"
+    )]
     pub fn selected_item_info(&self) -> Option<ItemInfo> {
+        if self.queue_pane_focused {
+            return self
+                .queue_state
+                .queue
+                .get(self.queue_cursor.selected)
+                .map(|i| info_from_playable(i, self))
+                .or_else(|| {
+                    self.playback
+                        .item
+                        .as_ref()
+                        .map(|i| info_from_playable(i, self))
+                });
+        }
         let c = &self.pane_cursors;
         let selected = match self.active_view {
             ActiveView::Liked => self
-                .liked_page
-                .items
+                .visible_liked_tracks()
                 .get(c[0].selected)
-                .map(info_from_track),
+                .copied()
+                .map(|t| info_from_track(t, self)),
             ActiveView::Playlists if self.focused_pane == 0 => self
                 .playlists_page
                 .items
                 .get(c[0].selected)
-                .map(info_from_playlist),
+                .map(|p| info_from_playlist(p, self)),
             ActiveView::Playlists => self
-                .active_playlist_items()
+                .visible_playlist_items()
                 .get(c[1].selected)
-                .map(info_from_playable),
+                .copied()
+                .map(|i| info_from_playable(i, self)),
             ActiveView::Artists => artist_selected_info(self),
             ActiveView::Podcasts if self.focused_pane == 0 => {
                 self.shows_page.items.get(c[0].selected).map(info_from_show)
@@ -34,16 +56,31 @@ impl AppState {
             ActiveView::Podcasts => self
                 .active_show_episodes()
                 .get(c[1].selected)
-                .map(info_from_episode),
-            ActiveView::Queue => self
-                .queue_state
-                .queue
-                .get(c[0].selected)
-                .map(info_from_playable),
+                .map(|e| info_from_episode(e, self)),
             ActiveView::Search => search_item_info(self),
             ActiveView::Settings => None,
         };
-        selected.or_else(|| self.playback.item.as_ref().map(info_from_playable))
+        selected.or_else(|| {
+            self.playback
+                .item
+                .as_ref()
+                .map(|i| info_from_playable(i, self))
+        })
+    }
+
+    pub fn selected_track_album_id(&self) -> Option<String> {
+        let uri = self.selected_track_for_action()?.0;
+        if let Some(PlayableItem::Track(t)) = self.known_items_by_uri.get(&uri)
+            && !t.album.id.is_empty()
+        {
+            return Some(t.album.id.clone());
+        }
+        if let Some(PlayableItem::Track(t)) = self.playback.item.as_ref()
+            && !t.album.id.is_empty()
+        {
+            return Some(t.album.id.clone());
+        }
+        None
     }
 }
 
@@ -54,28 +91,26 @@ fn artist_selected_info(state: &AppState) -> Option<ItemInfo> {
             .artists_page
             .items
             .get(c[0].selected)
-            .map(info_from_artist),
+            .map(|a| info_from_artist(a, state)),
         1 => state
             .active_artist_albums()
             .get(c[1].selected)
-            .map(info_from_album),
+            .map(|al| info_from_album(al, state)),
         _ => state
-            .active_album_tracks()
+            .visible_album_tracks()
             .get(c[2].selected)
-            .map(info_from_track),
+            .copied()
+            .map(|t| info_from_track(t, state)),
     }
 }
 
 fn search_item_info(state: &AppState) -> Option<ItemInfo> {
     if state.focused_pane == 2 {
-        return match &state.search_drill {
-            SearchDrillState::Tracks { items, .. } => items
-                .get(state.pane_cursors[2].selected)
-                .map(info_from_playable),
-            SearchDrillState::Empty
-            | SearchDrillState::Loading
-            | SearchDrillState::EditorialUnavailable => None,
-        };
+        return state
+            .visible_search_drill_items()
+            .get(state.pane_cursors[2].selected)
+            .copied()
+            .map(|i| info_from_playable(i, state));
     }
     if state.focused_pane != 1 {
         return None;
@@ -86,42 +121,83 @@ fn search_item_info(state: &AppState) -> Option<ItemInfo> {
 fn search_bucket_item_info(state: &AppState, row: usize) -> Option<ItemInfo> {
     let r = &state.search_results;
     match state.search_bucket {
-        SearchBucket::TopMatch => r.best_match.as_ref().map(info_from_best_match),
-        SearchBucket::Tracks => r.tracks.items.get(row).map(info_from_track),
-        SearchBucket::Artists => r.artists.items.get(row).map(info_from_artist),
-        SearchBucket::Albums => r.albums.items.get(row).map(info_from_album),
-        SearchBucket::Playlists => r.playlists.items.get(row).map(info_from_playlist),
+        SearchBucket::TopMatch => r
+            .best_match
+            .as_ref()
+            .map(|bm| info_from_best_match(bm, state)),
+        SearchBucket::Tracks => state
+            .visible_search_tracks()
+            .get(row)
+            .copied()
+            .map(|t| info_from_track(t, state)),
+        SearchBucket::Artists => r.artists.items.get(row).map(|a| info_from_artist(a, state)),
+        SearchBucket::Albums => r.albums.items.get(row).map(|al| info_from_album(al, state)),
+        SearchBucket::Playlists => r
+            .playlists
+            .items
+            .get(row)
+            .map(|p| info_from_playlist(p, state)),
         SearchBucket::Shows => r.shows.items.get(row).map(info_from_show),
-        SearchBucket::Episodes => r.episodes.items.get(row).map(info_from_episode),
+        SearchBucket::Episodes => r
+            .episodes
+            .items
+            .get(row)
+            .map(|e| info_from_episode(e, state)),
     }
 }
 
-fn info_from_best_match(bm: &BestMatch) -> ItemInfo {
+fn info_from_best_match(bm: &BestMatch, state: &AppState) -> ItemInfo {
     match bm {
-        BestMatch::Track(t) => info_from_track(t),
-        BestMatch::Artist(a) => info_from_artist(a),
-        BestMatch::Album(al) => info_from_album(al),
-        BestMatch::Playlist(p) => info_from_playlist(p),
+        BestMatch::Track(t) => info_from_track(t, state),
+        BestMatch::Artist(a) => info_from_artist(a, state),
+        BestMatch::Album(al) => info_from_album(al, state),
+        BestMatch::Playlist(p) => info_from_playlist(p, state),
         BestMatch::Show(s) => info_from_show(s),
-        BestMatch::Episode(e) => info_from_episode(e),
+        BestMatch::Episode(e) => info_from_episode(e, state),
     }
 }
 
-fn fmt_dur(ms: u64) -> String {
-    let secs = ms / 1000;
-    format!("{:02}:{:02} ({ms} ms)", secs / 60, secs % 60)
-}
-
-fn info_from_track(t: &Track) -> ItemInfo {
-    let mut fields = vec![
-        ("Artists", t.artist_display()),
-        ("Album", t.album.name.clone()),
-        ("Duration", fmt_dur(t.duration_ms)),
-    ];
+#[expect(
+    clippy::too_many_lines,
+    reason = "straight-line track metadata and sources formatting"
+)]
+fn info_from_track(t: &Track, state: &AppState) -> ItemInfo {
+    let main_artist = t
+        .artists
+        .first()
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| "Unknown Artist".to_string());
+    let mut fields = vec![("Main Artist", main_artist)];
+    if t.artists.len() > 1 {
+        let feat = t.artists[1..]
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        fields.push(("Featured", feat));
+    }
+    let album_meta = state.cached_album(&t.album.id);
+    let album_name = if !t.album.name.is_empty() {
+        t.album.name.clone()
+    } else {
+        album_meta.map(|a| a.name.clone()).unwrap_or_default()
+    };
+    if !album_name.is_empty() {
+        fields.push(("Album", album_name));
+    }
+    if let Some(al) = album_meta
+        && !al.release_date.is_empty()
+    {
+        fields.push(("Released", al.release_date.clone()));
+    }
+    fields.push(("Duration", fmt_dur(t.duration_ms)));
     if t.explicit {
         fields.push(("Explicit", "Yes".to_string()));
     }
-    fields.push(("URI", t.uri.clone()));
+    append_live_playback_fields(&mut fields, &t.uri, (&state.playback, state.now_ms));
+    if let Some(sources) = album_meta.and_then(format_album_sources) {
+        fields.push(("Sources", sources));
+    }
     fields.push(("Spotify URL", t.external_url()));
     ItemInfo {
         kind: "Track",
@@ -130,130 +206,22 @@ fn info_from_track(t: &Track) -> ItemInfo {
     }
 }
 
-fn info_from_episode(e: &Episode) -> ItemInfo {
-    let mut fields = vec![
-        ("Show", e.show_name.clone()),
-        ("Release Date", e.release_date.clone()),
-        ("Duration", fmt_dur(e.duration_ms)),
-    ];
-    if e.explicit {
-        fields.push(("Explicit", "Yes".to_string()));
-    }
-    if let Some(rp) = &e.resume_point {
-        let status = if rp.fully_played {
-            "Fully played".to_string()
-        } else {
-            fmt_dur(rp.resume_position_ms)
-        };
-        fields.push(("Resume Point", status));
-    }
-    if let Some(desc) = e.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        fields.push(("Description", desc.to_string()));
-    }
-    fields.push(("URI", e.uri.clone()));
-    fields.push(("Spotify URL", e.external_url()));
-    ItemInfo {
-        kind: "Episode",
-        title: e.name.clone(),
-        fields,
-    }
-}
-
-fn info_from_playable(item: &PlayableItem) -> ItemInfo {
-    match item {
-        PlayableItem::Track(t) => info_from_track(t),
-        PlayableItem::Episode(e) => info_from_episode(e),
-    }
-}
-
-fn info_from_playlist(p: &PlaylistSummary) -> ItemInfo {
-    let vis = match p.public {
-        Some(true) => "Public",
-        Some(false) => "Private",
-        None => "Unknown",
-    };
-    let mut fields = vec![
-        ("Owner", p.owner_name.clone()),
-        ("Items", p.items_total.to_string()),
-        (
-            "Collaborative",
-            if p.collaborative { "Yes" } else { "No" }.to_string(),
-        ),
-        ("Visibility", vis.to_string()),
-    ];
-    if let Some(desc) = p.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        fields.push(("Description", desc.to_string()));
-    }
-    fields.push(("URI", p.uri.clone()));
-    fields.push(("Spotify URL", p.external_url()));
-    ItemInfo {
-        kind: "Playlist",
-        title: p.name.clone(),
-        fields,
-    }
-}
-
-fn info_from_artist(a: &Artist) -> ItemInfo {
-    ItemInfo {
-        kind: "Artist",
-        title: a.name.clone(),
-        fields: vec![("URI", a.uri.clone()), ("Spotify URL", a.external_url())],
-    }
-}
-
-fn info_from_album(al: &Album) -> ItemInfo {
-    let mut fields = vec![
-        ("Artists", al.artist_display()),
-        (
-            "Type",
-            al.album_group.display_badge(al.total_tracks).to_string(),
-        ),
-        ("Release Date", al.release_date.clone()),
-        ("Tracks", al.total_tracks.to_string()),
-    ];
+fn format_album_sources(al: &crate::model::Album) -> Option<String> {
+    let mut sources = Vec::new();
     if let Some(label) = al.label.as_deref().filter(|l| !l.trim().is_empty()) {
-        fields.push(("Label", label.to_string()));
+        sources.push(label.to_string());
     }
-    if !al.copyrights.is_empty() {
-        let joined = al
-            .copyrights
-            .iter()
-            .map(|c| format!("({}) {}", c.kind, c.text))
-            .collect::<Vec<_>>()
-            .join("; ");
-        fields.push(("Copyrights", joined));
+    for c in &al.copyrights {
+        if !c.text.trim().is_empty() {
+            sources.push(format!("({}) {}", c.kind, c.text));
+        }
     }
-    fields.push(("URI", al.uri.clone()));
-    fields.push(("Spotify URL", al.external_url()));
-    ItemInfo {
-        kind: "Album",
-        title: al.name.clone(),
-        fields,
-    }
+    (!sources.is_empty()).then(|| sources.join(" · "))
 }
 
-fn info_from_show(s: &Show) -> ItemInfo {
-    let mut fields = vec![
-        ("Publisher", s.publisher.clone()),
-        ("Episodes", s.total_episodes.to_string()),
-    ];
-    if !s.copyrights.is_empty() {
-        let joined = s
-            .copyrights
-            .iter()
-            .map(|c| format!("({}) {}", c.kind, c.text))
-            .collect::<Vec<_>>()
-            .join("; ");
-        fields.push(("Copyrights", joined));
-    }
-    if let Some(desc) = s.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        fields.push(("Description", desc.to_string()));
-    }
-    fields.push(("URI", s.uri.clone()));
-    fields.push(("Spotify URL", s.external_url()));
-    ItemInfo {
-        kind: "Show",
-        title: s.name.clone(),
-        fields,
+fn info_from_playable(item: &PlayableItem, state: &AppState) -> ItemInfo {
+    match item {
+        PlayableItem::Track(t) => info_from_track(t, state),
+        PlayableItem::Episode(e) => info_from_episode(e, state),
     }
 }

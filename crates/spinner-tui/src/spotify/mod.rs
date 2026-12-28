@@ -1,9 +1,11 @@
 pub mod auth;
 pub mod callback;
 pub mod catalog;
+mod catalog_library;
 pub mod client;
 pub mod convert;
 pub mod dto;
 pub mod dto_media;
 pub mod http;
 pub mod pkce;
+mod player_api;

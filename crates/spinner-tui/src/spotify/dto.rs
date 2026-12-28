@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use spinner_core::model::Page;
 
+// Boolean DTO fields match Spotify Web API JSON keys verbatim (without `is_`/`has_` prefixes).
 #[derive(Debug, Default, Deserialize)]
 pub struct RawExternalUrls {
     #[serde(default)]
@@ -32,49 +33,6 @@ pub struct RawUserProfile {
     pub id: String,
     #[serde(default)]
     pub display_name: Option<String>,
-}
-
-impl From<RawDevice> for spinner_core::model::Device {
-    fn from(d: RawDevice) -> Self {
-        Self {
-            id: d.id.unwrap_or_default(),
-            name: d.name,
-            device_type: d.device_type,
-            is_active: d.is_active,
-            is_restricted: d.is_restricted,
-            volume_percent: d.volume_percent,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RawDevicesResponse {
-    #[serde(default)]
-    pub devices: Vec<RawDevice>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RawDevice {
-    #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default, rename = "type")]
-    pub device_type: String,
-    #[serde(default)]
-    pub is_active: bool,
-    #[serde(default)]
-    pub is_restricted: bool,
-    #[serde(default)]
-    pub volume_percent: Option<u8>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RawQueueResponse {
-    #[serde(default)]
-    pub currently_playing: Option<serde_json::Value>,
-    #[serde(default)]
-    pub queue: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -275,5 +233,6 @@ pub struct RawAlbumFull {
 }
 
 pub use crate::spotify::dto_media::{
-    RawEpisode, RawItemsCount, RawOwner, RawPlaylist, RawResumePoint, RawShow,
+    RawDevice, RawDevicesResponse, RawEpisode, RawItemsCount, RawOwner, RawPlaybackContext,
+    RawPlaybackStateResponse, RawPlaylist, RawQueueResponse, RawResumePoint, RawShow,
 };

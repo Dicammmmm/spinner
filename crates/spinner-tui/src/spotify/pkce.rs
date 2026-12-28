@@ -7,8 +7,11 @@ use sha2::{Digest, Sha256};
 
 pub const OAUTH_SCOPES: &[&str] = &[
     "user-library-read",
+    "user-library-modify",
     "playlist-read-private",
     "playlist-read-collaborative",
+    "playlist-modify-private",
+    "playlist-modify-public",
     "user-follow-read",
     "user-read-playback-position",
     "user-read-playback-state",

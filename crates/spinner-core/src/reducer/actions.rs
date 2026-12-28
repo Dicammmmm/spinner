@@ -1,9 +1,12 @@
 use crate::keybindings::{BindableAction, KeySpec};
 use crate::model::{
-    Album, ApiError, Artist, CursorPage, Episode, Page, PlayRequest, PlayableItem, PlaybackState,
-    PlaylistSummary, QueueState, RepeatMode, SearchResults, Show, Track,
+    Album, ApiError, Artist, CursorPage, Device, Episode, Page, PlayRequest, PlayableItem,
+    PlaybackPatch, PlaybackState, PlaylistSummary, QueueState, RepeatMode, SearchResults, Show,
+    Track, UserProfile,
 };
-use crate::state::{ActiveView, AuthStatus, DetectedOrientation, PersistedSettings, SoloistStatus};
+use crate::state::{
+    ActiveView, AuthStatus, DetectedOrientation, PersistedSettings, SoloistStatus, TrackSortColumn,
+};
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -21,6 +24,7 @@ pub enum Action {
     FocusNextPane,
     FocusPrevPane,
     FocusPane(usize),
+    FocusQueuePane,
     EnterSearch,
     ExitSearch,
     SearchChar(char),
@@ -31,14 +35,29 @@ pub enum Action {
     PageUp,
     PageDown,
     PlaySelected,
+    PlayContextNow {
+        context_uri: String,
+        name: String,
+        kind: &'static str,
+        shuffle: Option<bool>,
+    },
     ClickPaneRow {
         pane_index: usize,
+        row_index: usize,
+        now_ms: u64,
+    },
+    ClickQueueRow {
         row_index: usize,
         now_ms: u64,
     },
     ScrollPane {
         pane_index: usize,
         delta: isize,
+    },
+    ScrollQueuePane(isize),
+    ClickColumnHeader {
+        pane_index: usize,
+        column: TrackSortColumn,
     },
     ScrollModal(i16),
     TogglePlayPause,
@@ -59,7 +78,29 @@ pub enum Action {
     SetRepeat(RepeatMode),
     AddSelectedToQueue,
     DequeueSelected,
+    ToggleQueuePane,
     RefreshQueue,
+    ToggleLikeSelected,
+    ToggleLikeNowPlaying,
+    LikeToggled {
+        uri: String,
+        liked: bool,
+    },
+    LibraryContainsLoaded(Vec<(String, bool)>),
+    OpenAddToPlaylist,
+    PlaylistModalChar(char),
+    PlaylistModalBackspace,
+    PlaylistModalMove(isize),
+    PlaylistModalSelectRow(usize),
+    PlaylistModalConfirm,
+    PlaylistItemAdded {
+        playlist_id: String,
+        playlist_name: String,
+        track_name: String,
+    },
+    UserProfileLoaded(UserProfile),
+    ConnectDevicesLoaded(Vec<Device>),
+    AlbumDetailLoaded(Album),
     CycleTheme,
     PrevTheme,
     CycleRecordStyle,
@@ -137,6 +178,10 @@ pub enum Action {
         seq: u64,
     },
     PlaybackUpdated(Box<PlaybackState>),
+    PlaybackPatched {
+        patch: Box<PlaybackPatch>,
+        now_unix_ms: u64,
+    },
     SoloistStatusUpdated(SoloistStatus),
     ErrorOccurred(ApiError),
 }
@@ -181,6 +226,20 @@ pub enum Effect {
     },
     LoadQueue,
     AddToQueue(String),
+    LoadCurrentUser,
+    LoadConnectDevices,
+    LoadAlbumDetail(String),
+    SetTrackLiked {
+        uri: String,
+        liked: bool,
+    },
+    CheckLibraryContains(Vec<String>),
+    AddItemToPlaylist {
+        playlist_id: String,
+        playlist_name: String,
+        track_uri: String,
+        track_name: String,
+    },
     RunSearch {
         seq: u64,
         query: String,
@@ -200,6 +259,7 @@ pub enum Effect {
     SetShuffle(bool),
     SetRepeat(RepeatMode),
     SkipNext,
+    SkipPrev,
     PersistSettings(Box<PersistedSettings>),
     OpenUrl(String),
     StartLogin,

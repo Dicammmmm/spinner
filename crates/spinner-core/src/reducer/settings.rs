@@ -5,6 +5,10 @@ use crate::state::{
     RecordStyle, SettingRow, ThemeKind,
 };
 
+const NARROW_THRESHOLD_STEP: i32 = 5;
+const NARROW_THRESHOLD_MIN: i32 = 72;
+const NARROW_THRESHOLD_MAX: i32 = 200;
+
 pub(crate) fn toggle_animations(ctx: &mut ReducerCtx<'_>) {
     ctx.state.prefs.animations = !ctx.state.prefs.animations;
     if !ctx.state.prefs.animations {
@@ -19,20 +23,41 @@ pub(crate) fn toggle_animations(ctx: &mut ReducerCtx<'_>) {
     persist(ctx);
 }
 
+pub(crate) fn toggle_queue_pane(ctx: &mut ReducerCtx<'_>) {
+    ctx.state.prefs.show_queue_pane = !ctx.state.prefs.show_queue_pane;
+    if !ctx.state.prefs.show_queue_pane {
+        ctx.state.queue_pane_focused = false;
+    } else if ctx.state.queue_state.queue.is_empty() {
+        ctx.effects.push(Effect::LoadQueue);
+    } else {
+        // Queue is already populated when re-showing the pane.
+    }
+    persist(ctx);
+}
+
 pub(crate) fn toggle_help(state: &mut AppState) {
-    state.modal = if state.modal == ModalState::Help {
+    state.modal = if matches!(state.modal, ModalState::Help { .. }) {
         ModalState::None
     } else {
-        ModalState::Help
+        ModalState::Help { scroll: 0 }
     };
 }
 
-pub(crate) fn toggle_item_info(state: &mut AppState) {
-    state.modal = if matches!(state.modal, ModalState::ItemInfo { .. }) {
-        ModalState::None
-    } else {
-        ModalState::ItemInfo { scroll: 0 }
-    };
+pub(crate) fn toggle_item_info(ctx: &mut ReducerCtx<'_>) {
+    if matches!(ctx.state.modal, ModalState::ItemInfo { .. }) {
+        ctx.state.modal = ModalState::None;
+        return;
+    }
+    ctx.state.modal = ModalState::ItemInfo { scroll: 0 };
+    if let Some(album_id) = ctx.state.selected_track_album_id() {
+        let needs_fetch = ctx
+            .state
+            .cached_album(&album_id)
+            .is_none_or(|a| a.label.is_none() && a.copyrights.is_empty());
+        if needs_fetch {
+            ctx.effects.push(Effect::LoadAlbumDetail(album_id));
+        }
+    }
 }
 
 pub(crate) fn apply_setting_adjust(ctx: &mut ReducerCtx<'_>, delta: i8) {
@@ -51,29 +76,29 @@ pub(crate) fn apply_setting_adjust(ctx: &mut ReducerCtx<'_>, delta: i8) {
 }
 
 fn apply_row_delta(state: &mut AppState, row: SettingRow, delta: i8) {
-    let forward = delta >= 0;
+    let is_forward = delta >= 0;
     match row {
         SettingRow::Theme if !state.prefs.no_color_locked => {
-            state.prefs.theme = if forward {
+            state.prefs.theme = if is_forward {
                 state.prefs.theme.next()
             } else {
                 state.prefs.theme.prev()
             };
         }
-        SettingRow::RecordStyle => step_record_style_in_place(state, forward),
+        SettingRow::RecordStyle => step_record_style_in_place(state, is_forward),
         SettingRow::Animations => toggle_animations_in_place(state),
+        SettingRow::Marquee => state.prefs.marquee = !state.prefs.marquee,
+        SettingRow::QueuePane => {
+            state.prefs.show_queue_pane = !state.prefs.show_queue_pane;
+        }
         SettingRow::LayoutOrientation => {
-            state.prefs.layout_orientation_mode = if forward {
+            state.prefs.layout_orientation_mode = if is_forward {
                 state.prefs.layout_orientation_mode.next()
             } else {
                 state.prefs.layout_orientation_mode.prev()
             };
         }
-        SettingRow::NarrowThreshold => {
-            let cur = i32::from(state.prefs.narrow_threshold);
-            let next = (cur + i32::from(delta) * 5).clamp(72, 200);
-            state.prefs.narrow_threshold = u16::try_from(next).unwrap_or(DEFAULT_NARROW_THRESHOLD);
-        }
+        SettingRow::NarrowThreshold => adjust_narrow_threshold(state, delta),
         SettingRow::AsciiOnly => toggle_ascii_only(state),
         SettingRow::Mouse => {
             state.prefs.toggles.mouse = !state.prefs.toggles.mouse;
@@ -87,6 +112,13 @@ fn apply_row_delta(state: &mut AppState, row: SettingRow, delta: i8) {
         SettingRow::SoloistMode => toggle_soloist_mode(state),
         SettingRow::Theme | SettingRow::ResetDefaults => {}
     }
+}
+
+fn adjust_narrow_threshold(state: &mut AppState, delta: i8) {
+    let cur = i32::from(state.prefs.narrow_threshold);
+    let next = (cur + i32::from(delta) * NARROW_THRESHOLD_STEP)
+        .clamp(NARROW_THRESHOLD_MIN, NARROW_THRESHOLD_MAX);
+    state.prefs.narrow_threshold = u16::try_from(next).unwrap_or(DEFAULT_NARROW_THRESHOLD);
 }
 
 fn toggle_animations_in_place(state: &mut AppState) {
@@ -112,9 +144,9 @@ fn toggle_soloist_mode(state: &mut AppState) {
     state.status_line = Some("Soloist mode saved (applies on restart).".to_string());
 }
 
-pub(crate) fn step_theme(ctx: &mut ReducerCtx<'_>, forward: bool) {
+pub(crate) fn step_theme(ctx: &mut ReducerCtx<'_>, is_forward: bool) {
     if !ctx.state.prefs.no_color_locked {
-        ctx.state.prefs.theme = if forward {
+        ctx.state.prefs.theme = if is_forward {
             ctx.state.prefs.theme.next()
         } else {
             ctx.state.prefs.theme.prev()
@@ -123,8 +155,8 @@ pub(crate) fn step_theme(ctx: &mut ReducerCtx<'_>, forward: bool) {
     }
 }
 
-pub(crate) fn step_record_style(ctx: &mut ReducerCtx<'_>, forward: bool) {
-    step_record_style_in_place(ctx.state, forward);
+pub(crate) fn step_record_style(ctx: &mut ReducerCtx<'_>, is_forward: bool) {
+    step_record_style_in_place(ctx.state, is_forward);
     ctx.state.status_line = Some(format!(
         "Record style: {}",
         ctx.state.prefs.record_style.label()
@@ -132,8 +164,8 @@ pub(crate) fn step_record_style(ctx: &mut ReducerCtx<'_>, forward: bool) {
     persist(ctx);
 }
 
-fn step_record_style_in_place(state: &mut AppState, forward: bool) {
-    let mut next = if forward {
+fn step_record_style_in_place(state: &mut AppState, is_forward: bool) {
+    let mut next = if is_forward {
         state.prefs.record_style.next()
     } else {
         state.prefs.record_style.prev()
@@ -222,6 +254,8 @@ pub(crate) fn reset_all_settings(ctx: &mut ReducerCtx<'_>) {
     ctx.state.prefs.ascii_only = false;
     ctx.state.prefs.record_style = RecordStyle::Turntable;
     ctx.state.prefs.animations = ctx.state.prefs.toggles.os_default_animated;
+    ctx.state.prefs.marquee = true;
+    ctx.state.prefs.show_queue_pane = true;
     ctx.state.record_frame = 0;
     ctx.state.prefs.layout_orientation_mode = LayoutOrientationMode::Auto;
     ctx.state.prefs.narrow_threshold = DEFAULT_NARROW_THRESHOLD;

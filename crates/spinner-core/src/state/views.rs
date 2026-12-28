@@ -8,7 +8,6 @@ pub enum ActiveView {
     Playlists,
     Artists,
     Podcasts,
-    Queue,
     Settings,
     Search,
 }
@@ -20,15 +19,14 @@ impl ActiveView {
             Self::Playlists => Some(1),
             Self::Artists => Some(2),
             Self::Podcasts => Some(3),
-            Self::Queue => Some(4),
-            Self::Settings => Some(5),
+            Self::Settings => Some(4),
             Self::Search => None,
         }
     }
 
     pub fn pane_count(self) -> usize {
         match self {
-            Self::Liked | Self::Queue => 1,
+            Self::Liked => 1,
             Self::Playlists | Self::Podcasts | Self::Settings => 2,
             Self::Artists | Self::Search => 3,
         }
@@ -40,7 +38,6 @@ impl ActiveView {
             Self::Playlists => "Playlists",
             Self::Artists => "Artists",
             Self::Podcasts => "Podcasts",
-            Self::Queue => "Queue",
             Self::Settings => "Settings",
             Self::Search => "Search",
         }
@@ -93,13 +90,22 @@ pub enum InputMode {
     },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ModalState {
     #[default]
     None,
-    Help,
+    Help {
+        scroll: u16,
+    },
     ItemInfo {
         scroll: u16,
+    },
+    AddToPlaylist {
+        target_uri: String,
+        target_name: String,
+        filter: String,
+        selected: usize,
+        scroll: usize,
     },
 }
 
@@ -144,6 +150,8 @@ impl PaneCursor {
             self.scroll = 0;
         } else if self.selected >= len {
             self.selected = len - 1;
+        } else {
+            // Selection already within bounds.
         }
     }
 }
@@ -203,6 +211,10 @@ pub enum PlayingContext {
         album_uri: String,
         index: usize,
     },
+    Artist {
+        artist_id: String,
+        artist_uri: String,
+    },
     Show {
         show_id: String,
         index: usize,
@@ -223,6 +235,7 @@ pub enum SearchDrillState {
     Empty,
     Loading,
     EditorialUnavailable,
+    Summary(Box<PlayableItem>),
     Tracks {
         context_uri: Option<String>,
         title: String,

@@ -82,12 +82,19 @@ impl AppState {
     }
 
     pub fn selected_item_for_open(&self) -> Option<String> {
+        if self.queue_pane_focused {
+            return self
+                .queue_state
+                .queue
+                .get(self.queue_cursor.selected)
+                .map(PlayableItem::external_url);
+        }
         let c = &self.pane_cursors;
         match self.active_view {
             ActiveView::Liked => self
-                .liked_page
-                .items
+                .visible_liked_tracks()
                 .get(c[0].selected)
+                .copied()
                 .map(Track::external_url),
             ActiveView::Playlists if self.focused_pane == 0 => self
                 .playlists_page
@@ -95,8 +102,9 @@ impl AppState {
                 .get(c[0].selected)
                 .map(PlaylistSummary::external_url),
             ActiveView::Playlists => self
-                .active_playlist_items()
+                .visible_playlist_items()
                 .get(c[1].selected)
+                .copied()
                 .map(PlayableItem::external_url),
             ActiveView::Artists => artist_selected_url(self),
             ActiveView::Podcasts if self.focused_pane == 0 => self
@@ -108,11 +116,6 @@ impl AppState {
                 .active_show_episodes()
                 .get(c[1].selected)
                 .map(Episode::external_url),
-            ActiveView::Queue => self
-                .queue_state
-                .queue
-                .get(c[0].selected)
-                .map(PlayableItem::external_url),
             ActiveView::Settings => None,
             ActiveView::Search => search_item_url(self),
         }
@@ -161,18 +164,24 @@ impl AppState {
     }
 
     pub fn selected_queueable_uri(&self) -> Option<String> {
+        if self.queue_pane_focused {
+            return self
+                .queue_state
+                .queue
+                .get(self.queue_cursor.selected)
+                .map(|i| i.uri().to_string());
+        }
         match self.active_view {
             ActiveView::Liked => self
-                .liked_page
-                .items
+                .visible_liked_tracks()
                 .get(self.pane_cursors[0].selected)
                 .map(|t| t.uri.clone()),
             ActiveView::Playlists if self.focused_pane == 1 => self
-                .active_playlist_items()
+                .visible_playlist_items()
                 .get(self.pane_cursors[1].selected)
                 .map(|i| i.uri().to_string()),
             ActiveView::Artists if self.focused_pane == 2 => self
-                .active_album_tracks()
+                .visible_album_tracks()
                 .get(self.pane_cursors[2].selected)
                 .map(|t| t.uri.clone()),
             ActiveView::Podcasts if self.focused_pane == 1 => self
@@ -183,9 +192,36 @@ impl AppState {
             ActiveView::Playlists
             | ActiveView::Artists
             | ActiveView::Podcasts
-            | ActiveView::Queue
             | ActiveView::Settings => None,
         }
+    }
+
+    pub fn selected_track_for_action(&self) -> Option<(String, String)> {
+        if let Some(uri) = self.selected_queueable_uri()
+            && uri.starts_with("spotify:track:")
+        {
+            let name = self
+                .known_items_by_uri
+                .get(&uri)
+                .map(|i| i.name().to_string())
+                .unwrap_or_else(|| uri.clone());
+            return Some((uri, name));
+        }
+        if let Some(PlayableItem::Track(t)) = self.playback.item.as_ref() {
+            return Some((t.uri.clone(), t.name.clone()));
+        }
+        None
+    }
+
+    pub fn cached_album(&self, album_id: &str) -> Option<&Album> {
+        if album_id.is_empty() {
+            return None;
+        }
+        self.album_details.get(&album_id.to_string()).or_else(|| {
+            self.active_artist_albums()
+                .iter()
+                .find(|a| a.id == album_id)
+        })
     }
 }
 
@@ -202,8 +238,9 @@ fn artist_selected_url(state: &AppState) -> Option<String> {
             .get(c[1].selected)
             .map(Album::external_url),
         _ => state
-            .active_album_tracks()
+            .visible_album_tracks()
             .get(c[2].selected)
+            .copied()
             .map(Track::external_url),
     }
 }

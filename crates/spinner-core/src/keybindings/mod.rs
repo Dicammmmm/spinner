@@ -1,7 +1,9 @@
 pub mod actions;
+pub mod bindings;
 pub mod key_spec;
 
-pub use actions::{BindableAction, KeyBindings};
+pub use actions::BindableAction;
+pub use bindings::KeyBindings;
 pub use key_spec::{KeyCodeSpec, KeySpec};
 
 #[cfg(test)]

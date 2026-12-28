@@ -175,8 +175,10 @@ pub fn step_soloist_api_key(store: &KeyringTokenStore) -> Result<Option<SecretSt
         println!("  Existing key found in {}: {p}", keyring_store_label());
     }
     loop {
-        if let Some(res) = read_soloist_key_once(store, env_key.as_deref(), keyring_key.as_ref())? {
-            return Ok(res);
+        if let Some(api_key) =
+            read_soloist_key_once(store, env_key.as_deref(), keyring_key.as_ref())?
+        {
+            return Ok(api_key);
         }
     }
 }

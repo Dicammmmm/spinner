@@ -4,6 +4,8 @@ use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+const SHELL_EXECUTE_SUCCESS_MIN: usize = 33;
+
 pub fn open_url(url: &str) -> Result<(), String> {
     let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
@@ -22,11 +24,9 @@ pub fn open_url(url: &str) -> Result<(), String> {
             SW_SHOWNORMAL,
         )
     };
-    if result as isize <= 32 {
-        return Err(format!(
-            "ShellExecuteW failed with code {}",
-            result as isize
-        ));
+    let code = result.addr();
+    if code < SHELL_EXECUTE_SUCCESS_MIN {
+        return Err(format!("ShellExecuteW failed with code {code}"));
     }
     Ok(())
 }

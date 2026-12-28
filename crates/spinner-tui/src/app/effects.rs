@@ -1,16 +1,14 @@
 use std::sync::Arc;
 
-use spinner_core::model::{AlbumGroup, PlayRequest};
-use spinner_core::ports::{ArtistAlbumsQuery, Catalog, PageRequest, Player};
+use spinner_core::model::PlayRequest;
+use spinner_core::ports::Player;
 use spinner_core::reducer::{Action, Effect};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::app::AppEvent;
-use crate::app::effect_spawners::{
-    spawn_catalog, spawn_load_queue, spawn_login, spawn_player_op, spawn_playlist_items,
-    spawn_search, spawn_search_drill,
-};
+use crate::app::effect_spawners::{spawn_login, spawn_player_op};
+use crate::app::effects_catalog::{try_dispatch_catalog_detail, try_dispatch_catalog_lists};
 use crate::soloist::player::SoloistPlayer;
 use crate::spotify::auth::SpotifyAuth;
 use crate::spotify::client::WebApiClient;
@@ -42,135 +40,6 @@ fn dispatch_one(effect: Effect, ctx: &mut EffectContext<'_>) {
     {
         dispatch_system(rest, ctx);
     }
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "delegates remaining Effect variants to next stage"
-)]
-fn try_dispatch_catalog_lists(effect: Effect, ctx: &mut EffectContext<'_>) -> Option<Effect> {
-    match effect {
-        Effect::LoadLikedTracks { offset, limit } => spawn_catalog(ctx, move |c| async move {
-            let page = c.liked_tracks(PageRequest::new(offset, limit)).await?;
-            Ok(Action::LikedTracksLoaded {
-                page,
-                append: offset > 0,
-            })
-        }),
-        Effect::LoadPlaylists { offset, limit } => spawn_catalog(ctx, move |c| async move {
-            let page = c.user_playlists(PageRequest::new(offset, limit)).await?;
-            Ok(Action::PlaylistsLoaded {
-                page,
-                append: offset > 0,
-            })
-        }),
-        Effect::LoadFollowedArtists { after, limit } => {
-            let append = after.is_some();
-            spawn_catalog(ctx, move |c| async move {
-                let page = c.followed_artists(after.as_deref(), limit).await?;
-                Ok(Action::FollowedArtistsLoaded { page, append })
-            });
-        }
-        Effect::LoadSavedShows { offset, limit } => spawn_catalog(ctx, move |c| async move {
-            let page = c.saved_shows(PageRequest::new(offset, limit)).await?;
-            Ok(Action::SavedShowsLoaded {
-                page,
-                append: offset > 0,
-            })
-        }),
-        Effect::LoadQueue => spawn_load_queue(ctx),
-        other => return Some(other),
-    }
-    None
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "flat exhaustive catalog detail dispatch"
-)]
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "delegates remaining Effect variants to next stage"
-)]
-fn try_dispatch_catalog_detail(effect: Effect, ctx: &mut EffectContext<'_>) -> Option<Effect> {
-    match effect {
-        Effect::LoadPlaylistItems {
-            playlist_id,
-            offset,
-            limit,
-        } => {
-            spawn_playlist_items(ctx, playlist_id, PageRequest::new(offset, limit));
-        }
-        Effect::LoadArtistAlbums {
-            artist_id,
-            offset,
-            limit,
-        } => {
-            spawn_artist_albums(ctx, artist_id, PageRequest::new(offset, limit));
-        }
-        Effect::LoadAlbumTracks {
-            album_id,
-            offset,
-            limit,
-        } => spawn_catalog(ctx, move |c| async move {
-            let page = c
-                .album_tracks(&album_id, PageRequest::new(offset, limit))
-                .await?;
-            Ok(Action::AlbumTracksLoaded {
-                album_id,
-                page,
-                append: offset > 0,
-            })
-        }),
-        Effect::LoadShowEpisodes {
-            show_id,
-            offset,
-            limit,
-        } => spawn_catalog(ctx, move |c| async move {
-            let page = c
-                .show_episodes(&show_id, PageRequest::new(offset, limit))
-                .await?;
-            Ok(Action::ShowEpisodesLoaded {
-                show_id,
-                page,
-                append: offset > 0,
-            })
-        }),
-        Effect::RunSearch { seq, query } => spawn_search(ctx, seq, query),
-        Effect::LoadSearchDrill {
-            seq,
-            kind,
-            id,
-            uri,
-            title,
-        } => {
-            spawn_search_drill(ctx, (seq, kind), (id, uri, title));
-        }
-        other => return Some(other),
-    }
-    None
-}
-
-fn spawn_artist_albums(ctx: &mut EffectContext<'_>, artist_id: String, page: PageRequest) {
-    spawn_catalog(ctx, move |c| async move {
-        let groups = [
-            AlbumGroup::Album,
-            AlbumGroup::Single,
-            AlbumGroup::Compilation,
-            AlbumGroup::AppearsOn,
-        ];
-        let q = ArtistAlbumsQuery {
-            artist_id: &artist_id,
-            groups: &groups,
-            page,
-        };
-        let loaded = c.artist_albums(q).await?;
-        Ok(Action::ArtistAlbumsLoaded {
-            artist_id,
-            page: loaded,
-            append: page.offset > 0,
-        })
-    });
 }
 
 #[expect(
@@ -215,6 +84,10 @@ fn try_dispatch_player(effect: Effect, ctx: &mut EffectContext<'_>) -> Option<Ef
             sp.next_track().await?;
             Ok(None)
         }),
+        Effect::SkipPrev => spawn_player_op(ctx, |sp| async move {
+            sp.prev_track().await?;
+            Ok(None)
+        }),
         other @ (Effect::LoadLikedTracks { .. }
         | Effect::LoadPlaylists { .. }
         | Effect::LoadPlaylistItems { .. }
@@ -226,6 +99,12 @@ fn try_dispatch_player(effect: Effect, ctx: &mut EffectContext<'_>) -> Option<Ef
         | Effect::RunSearch { .. }
         | Effect::LoadSearchDrill { .. }
         | Effect::LoadQueue
+        | Effect::LoadCurrentUser
+        | Effect::LoadConnectDevices
+        | Effect::LoadAlbumDetail(_)
+        | Effect::SetTrackLiked { .. }
+        | Effect::CheckLibraryContains(_)
+        | Effect::AddItemToPlaylist { .. }
         | Effect::PersistSettings(_)
         | Effect::OpenUrl(_)
         | Effect::StartLogin
@@ -235,6 +114,10 @@ fn try_dispatch_player(effect: Effect, ctx: &mut EffectContext<'_>) -> Option<Ef
     None
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat exhaustive system effect dispatch table"
+)]
 fn dispatch_system(effect: Effect, ctx: &mut EffectContext<'_>) {
     match effect {
         Effect::PersistSettings(settings) => {
@@ -267,6 +150,12 @@ fn dispatch_system(effect: Effect, ctx: &mut EffectContext<'_>) {
         | Effect::RunSearch { .. }
         | Effect::LoadSearchDrill { .. }
         | Effect::LoadQueue
+        | Effect::LoadCurrentUser
+        | Effect::LoadConnectDevices
+        | Effect::LoadAlbumDetail(_)
+        | Effect::SetTrackLiked { .. }
+        | Effect::CheckLibraryContains(_)
+        | Effect::AddItemToPlaylist { .. }
         | Effect::AddToQueue(_)
         | Effect::Play(_)
         | Effect::Pause
@@ -275,6 +164,7 @@ fn dispatch_system(effect: Effect, ctx: &mut EffectContext<'_>) {
         | Effect::SetVolume(_)
         | Effect::SetShuffle(_)
         | Effect::SetRepeat(_)
-        | Effect::SkipNext => {}
+        | Effect::SkipNext
+        | Effect::SkipPrev => {}
     }
 }

@@ -22,15 +22,18 @@ pub(crate) fn build_shows<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
         .skip(ctx.scroll)
         .take(ctx.vis)
         .map(|(i, sh)| {
+            let is_sel = i == ctx.sel;
             let badge = sh.total_episodes.to_string();
             format_simple_row(&RowSpec {
-                is_sel: i == ctx.sel,
+                is_sel,
                 is_cur: false,
                 marker: " ",
                 primary: &sh.name,
                 secondary: "",
                 right: &badge,
                 width: ctx.width,
+                tick_count: s.tick_count,
+                marquee: ctx.row_marquee(is_sel, false),
                 palette: ctx.p,
             })
         })
@@ -55,6 +58,7 @@ pub(crate) fn build_episodes<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
         .skip(ctx.scroll)
         .take(ctx.vis)
         .map(|(i, ep)| {
+            let is_sel = i == ctx.sel;
             let badge = match ep.resume_point.as_ref() {
                 Some(rp) if rp.fully_played => {
                     if ascii {
@@ -70,54 +74,33 @@ pub(crate) fn build_episodes<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
                         "◐"
                     }
                 }
+                // Unplayed episodes (None or resume_position_ms == 0) fall back to playback marker.
                 _ => status_marker(
                     (&ep.uri, ctx.playing_uri),
                     (ctx.state.playback.status, ascii),
                 ),
             };
+            let is_cur = ctx.playing_uri == Some(ep.uri.as_str());
             format_two_col_row(&RowSpec {
-                is_sel: i == ctx.sel,
-                is_cur: ctx.playing_uri == Some(ep.uri.as_str()),
+                is_sel,
+                is_cur,
                 marker: badge,
                 primary: &format_explicit_title(&ep.name, ep.explicit),
                 secondary: &ep.release_date,
                 right: &format_mm_ss(ep.duration_ms),
                 width: ctx.width,
+                tick_count: ctx.state.tick_count,
+                marquee: ctx.row_marquee(is_sel, is_cur),
                 palette: ctx.p,
             })
         })
         .collect()
 }
 
-pub(crate) fn build_queue<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
-    let s = ctx.state;
-    if s.queue_phase.is_loading() && s.queue_state.queue.is_empty() {
-        return empty_line("Loading queue...", ctx.p);
-    }
-    if s.queue_state.queue.is_empty() {
-        return empty_line("Queue is empty.", ctx.p);
-    }
-    s.queue_state
-        .queue
-        .iter()
-        .enumerate()
-        .skip(ctx.scroll)
-        .take(ctx.vis)
-        .map(|(i, item)| {
-            format_two_col_row(&RowSpec {
-                is_sel: i == ctx.sel,
-                is_cur: ctx.playing_uri == Some(item.uri()),
-                marker: " ",
-                primary: &format_explicit_title(item.name(), item.is_explicit()),
-                secondary: &item.subtitle(),
-                right: &format_mm_ss(item.duration_ms()),
-                width: ctx.width,
-                palette: ctx.p,
-            })
-        })
-        .collect()
-}
-
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat exhaustive settings row formatting"
+)]
 pub(crate) fn build_settings_general<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
     let s = ctx.state;
     let on_off = |b: bool| if b { "On" } else { "Off" };
@@ -131,6 +114,8 @@ pub(crate) fn build_settings_general<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>>
                 SettingRow::Theme => format!("< {} >", s.effective_theme().label()),
                 SettingRow::RecordStyle => format!("< {} >", s.prefs.record_style.label()),
                 SettingRow::Animations => format!("< {} >", on_off(s.prefs.animations)),
+                SettingRow::Marquee => format!("< {} >", on_off(s.prefs.marquee)),
+                SettingRow::QueuePane => format!("< {} >", on_off(s.prefs.show_queue_pane)),
                 SettingRow::LayoutOrientation => match s.prefs.layout_orientation_mode {
                     LayoutOrientationMode::Auto => {
                         format!("< Auto ({}) >", s.detected_orientation.label())
@@ -155,6 +140,8 @@ pub(crate) fn build_settings_general<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>>
                 secondary: "",
                 right: &value,
                 width: ctx.width,
+                tick_count: s.tick_count,
+                marquee: false,
                 palette: ctx.p,
             })
         })
@@ -183,6 +170,8 @@ pub(crate) fn build_settings_keys<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
                 secondary: "",
                 right: &badge,
                 width: ctx.width,
+                tick_count: s.tick_count,
+                marquee: false,
                 palette: ctx.p,
             })
         })
@@ -203,6 +192,8 @@ pub(crate) fn build_search_buckets<'a>(ctx: &PaneViewCtx<'a>) -> Vec<Line<'a>> {
                 secondary: "",
                 right: &count,
                 width: ctx.width,
+                tick_count: ctx.state.tick_count,
+                marquee: false,
                 palette: ctx.p,
             })
         })

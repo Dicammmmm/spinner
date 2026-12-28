@@ -1,165 +1,17 @@
 use spinner_core::model::{
-    AlbumRef, ArtistRef, Episode, PlayableItem, PlaybackRestrictions, PlaybackState,
-    PlaybackStatus, RepeatMode, Track,
+    PlaybackPatch, PlaybackRestrictions, PlaybackState, PlaybackStatus, RepeatMode,
 };
 
 use crate::soloist::protocol_types::{
-    PositionField, SoloistActionEntry, SoloistDecorations, SoloistEntityItem, SoloistEvent,
-    SoloistIdentity, SoloistOptions,
+    PositionField, SoloistActionEntry, SoloistEntityItem, SoloistEvent, SoloistOptions,
 };
-
-impl SoloistEntityItem {
-    #[expect(clippy::too_many_lines, reason = "straight-line entity mapping")]
-    pub fn into_playable_item(self) -> Option<PlayableItem> {
-        if self.uri.is_empty() {
-            return None;
-        }
-        let is_episode = self.uri.starts_with("spotify:episode:")
-            || self
-                .entity_type
-                .as_deref()
-                .is_some_and(|t| t.eq_ignore_ascii_case("episode"));
-        let id = self.uri.split(':').next_back().unwrap_or("").to_string();
-        let dec = self.decorations.unwrap_or_default();
-        let ident = dec.identity.clone().unwrap_or_default();
-        let playback_meta = dec.playback.clone().unwrap_or_default();
-        let name = ident
-            .name
-            .clone()
-            .or_else(|| ident.title.clone())
-            .or(self.name)
-            .or(self.title)
-            .unwrap_or_default();
-        let duration_ms = playback_meta
-            .duration_ms
-            .or(ident.duration_ms)
-            .or(self.duration_ms)
-            .unwrap_or(0);
-        let explicit = ident.explicit || self.explicit;
-        if is_episode {
-            let (show_id, show_name) = extract_parent_id_name(&dec);
-            return Some(PlayableItem::Episode(Episode {
-                id,
-                uri: self.uri,
-                name,
-                show_id,
-                show_name,
-                duration_ms,
-                release_date: String::new(),
-                resume_point: None,
-                explicit,
-                description: None,
-                external_url: None,
-            }));
-        }
-        Some(PlayableItem::Track(Track {
-            id,
-            uri: self.uri,
-            name,
-            artists: extract_artists(&dec, &ident, self.artists),
-            album: extract_album(&dec, ident.album),
-            duration_ms,
-            explicit,
-            external_url: None,
-        }))
-    }
-}
-
-fn extract_parent_id_name(dec: &SoloistDecorations) -> (String, String) {
-    dec.parent
-        .as_ref()
-        .and_then(|w| w.entity.as_ref())
-        .map(|ent| {
-            let name = ent
-                .decorations
-                .as_ref()
-                .and_then(|d| d.identity.as_ref())
-                .and_then(|i| i.name.clone())
-                .unwrap_or_default();
-            let id = ent.uri.split(':').next_back().unwrap_or("").to_string();
-            (id, name)
-        })
-        .unwrap_or_default()
-}
-
-fn extract_artists(
-    dec: &SoloistDecorations,
-    ident: &SoloistIdentity,
-    fallback: Vec<crate::soloist::protocol_types::SoloistNamedRef>,
-) -> Vec<ArtistRef> {
-    if !dec.creators.is_empty() {
-        return dec
-            .creators
-            .iter()
-            .filter_map(|w| w.entity.as_ref())
-            .filter_map(|ent| {
-                let name = ent
-                    .decorations
-                    .as_ref()
-                    .and_then(|d| d.identity.as_ref())
-                    .and_then(|i| i.name.clone())
-                    .unwrap_or_default();
-                (!name.is_empty()).then(|| ArtistRef {
-                    id: ent.uri.split(':').next_back().unwrap_or("").to_string(),
-                    name,
-                    uri: ent.uri.clone(),
-                })
-            })
-            .collect();
-    }
-    let raw = if !ident.artists.is_empty() {
-        ident.artists.clone()
-    } else if !dec.artists.is_empty() {
-        dec.artists.clone()
-    } else {
-        fallback
-    };
-    raw.into_iter()
-        .filter(|a| !a.name.is_empty())
-        .map(|a| ArtistRef {
-            id: a.uri.split(':').next_back().unwrap_or("").to_string(),
-            name: a.name,
-            uri: a.uri,
-        })
-        .collect()
-}
-
-fn extract_album(
-    dec: &SoloistDecorations,
-    ident_album: Option<crate::soloist::protocol_types::SoloistNamedRef>,
-) -> AlbumRef {
-    if let Some(ent) = dec.parent.as_ref().and_then(|w| w.entity.as_ref()) {
-        let name = ent
-            .decorations
-            .as_ref()
-            .and_then(|d| d.identity.as_ref())
-            .and_then(|i| i.name.clone())
-            .unwrap_or_default();
-        return AlbumRef {
-            id: ent.uri.split(':').next_back().unwrap_or("").to_string(),
-            name,
-            uri: ent.uri.clone(),
-        };
-    }
-    if let Some(a) = ident_album {
-        return AlbumRef {
-            id: a.uri.split(':').next_back().unwrap_or("").to_string(),
-            name: a.name,
-            uri: a.uri,
-        };
-    }
-    AlbumRef {
-        id: String::new(),
-        name: String::new(),
-        uri: String::new(),
-    }
-}
 
 pub fn parse_status(status: &str) -> PlaybackStatus {
     match status.to_ascii_lowercase().as_str() {
         "playing" => PlaybackStatus::Playing,
         "paused" => PlaybackStatus::Paused,
         "buffering" | "loading" => PlaybackStatus::Buffering,
+        // Map unknown or stopped Soloist statuses to Idle.
         _ => PlaybackStatus::Idle,
     }
 }
@@ -168,33 +20,50 @@ pub fn parse_repeat(repeat: &str) -> RepeatMode {
     match repeat.to_ascii_lowercase().as_str() {
         "track" => RepeatMode::Track,
         "context" | "all" => RepeatMode::Context,
+        // Map off or unrecognized repeat strings to Off.
         _ => RepeatMode::Off,
     }
 }
 
+fn has_any_action(actions: &[SoloistActionEntry], targets: &[&str]) -> bool {
+    actions.iter().any(|entry| matches_action(entry, targets))
+}
+
+fn matches_action(entry: &SoloistActionEntry, targets: &[&str]) -> bool {
+    let name = entry.action_name();
+    targets
+        .iter()
+        .any(|target| name.eq_ignore_ascii_case(target))
+}
+
 pub fn parse_restrictions(actions: &[SoloistActionEntry]) -> PlaybackRestrictions {
-    let has_any = |names: &[&str]| {
-        actions.iter().any(|entry| {
-            let n = entry.action_name();
-            names.iter().any(|target| n.eq_ignore_ascii_case(target))
-        })
-    };
-    let mut r = PlaybackRestrictions::allow_all();
-    r.set_disallows_seeking(!has_any(&["seek", "seek_to", "seek_by"]));
-    r.set_disallows_skipping_next(!has_any(&["skip_next"]));
-    r.set_disallows_skipping_prev(!has_any(&["skip_prev"]));
-    r.set_disallows_toggling_shuffle(!has_any(&["shuffle", "set_shuffle"]));
-    r.set_disallows_toggling_repeat_context(!has_any(&["set_repeat", "set_repeat_context"]));
-    r.set_disallows_toggling_repeat_track(!has_any(&["set_repeat", "set_repeat_track"]));
-    r.set_disallows_pausing(!has_any(&["pause"]));
-    r
+    let mut restrictions = PlaybackRestrictions::allow_all();
+    restrictions.set_disallows_seeking(!has_any_action(actions, &["seek", "seek_to", "seek_by"]));
+    restrictions.set_disallows_skipping_next(!has_any_action(actions, &["skip_next"]));
+    restrictions.set_disallows_skipping_prev(!has_any_action(actions, &["skip_prev"]));
+    restrictions
+        .set_disallows_toggling_shuffle(!has_any_action(actions, &["shuffle", "set_shuffle"]));
+    restrictions.set_disallows_toggling_repeat_context(!has_any_action(
+        actions,
+        &["set_repeat", "set_repeat_context"],
+    ));
+    restrictions.set_disallows_toggling_repeat_track(!has_any_action(
+        actions,
+        &["set_repeat", "set_repeat_track"],
+    ));
+    restrictions.set_disallows_pausing(!has_any_action(actions, &["pause"]));
+    restrictions
 }
 
 #[expect(
     clippy::too_many_lines,
-    reason = "flat exhaustive SoloistEvent state reducer"
+    reason = "flat exhaustive SoloistEvent to PlaybackPatch mapping"
 )]
-pub fn apply_event_to_state(state: &mut PlaybackState, event: &SoloistEvent) {
+pub fn event_to_patch(
+    event: &SoloistEvent,
+    current_base: &PlaybackState,
+    now_unix_ms: u64,
+) -> Option<PlaybackPatch> {
     match event {
         SoloistEvent::PlaybackState {
             status,
@@ -206,56 +75,73 @@ pub fn apply_event_to_state(state: &mut PlaybackState, event: &SoloistEvent) {
             options,
             available_actions,
         } => {
-            apply_snapshot_fields(state, status, item.as_ref());
-            apply_position(state, position.as_ref(), *position_ms);
+            let mut next = current_base.clone();
+            apply_snapshot_fields(&mut next, status, item.as_ref());
+            apply_position(&mut next, position.as_ref(), *position_ms);
+            if next.position_anchor_unix_ms.is_none() {
+                next.position_anchor_unix_ms = Some(now_unix_ms);
+            }
             if let Some(vol) = volume {
-                state.volume_percent = (*vol).min(100);
+                next.volume_percent = (*vol).min(100);
             }
             if let Some(active) = is_active {
-                state.is_active = *active;
+                next.is_active = *active;
             }
-            apply_options(state, options.as_ref(), position.is_none());
+            apply_options(&mut next, options.as_ref(), position.is_none());
             if let Some(actions) = available_actions
                 && !actions.is_empty()
             {
-                state.restrictions = parse_restrictions(actions);
+                next.restrictions = parse_restrictions(actions);
             }
+            Some(PlaybackPatch::FullSnapshot(Box::new(next)))
         }
-        SoloistEvent::PlaybackChanged { status } => state.status = parse_status(status),
-        SoloistEvent::TrackChanged { item } => {
-            state.item = item.clone().and_then(SoloistEntityItem::into_playable_item);
-            state.position_ms = 0;
+        SoloistEvent::PlaybackChanged { status } => {
+            Some(PlaybackPatch::StatusChanged(parse_status(status)))
         }
-        SoloistEvent::ContextChanged { uri } => state.context_uri = uri.clone(),
+        SoloistEvent::TrackChanged { item } => Some(PlaybackPatch::TrackChanged(
+            item.clone().and_then(SoloistEntityItem::into_playable_item),
+        )),
+        SoloistEvent::ContextChanged { uri } => Some(PlaybackPatch::ContextChanged(uri.clone())),
         SoloistEvent::PositionSync {
             position_ms,
             timestamp_ms,
             speed,
-        } => {
-            state.position_ms = *position_ms;
-            state.position_anchor_unix_ms = *timestamp_ms;
-            state.speed = *speed;
-        }
-        SoloistEvent::VolumeChanged { volume } => state.volume_percent = (*volume).min(100),
-        SoloistEvent::OptionsChanged { options } => apply_options(state, Some(options), true),
+        } => Some(PlaybackPatch::PositionSync {
+            position_ms: *position_ms,
+            anchor_unix_ms: *timestamp_ms,
+            speed: *speed,
+        }),
+        SoloistEvent::VolumeChanged { volume } => Some(PlaybackPatch::VolumeChanged(*volume)),
+        SoloistEvent::OptionsChanged { options } => Some(PlaybackPatch::OptionsChanged {
+            shuffle: options.shuffle,
+            repeat: parse_repeat(&options.repeat),
+            playback_speed: options.playback_speed.filter(|s| *s > 0.0 && s.is_finite()),
+        }),
         SoloistEvent::DeviceChanged {
             is_active,
             device_name,
-        } => {
-            state.is_active = *is_active;
-            if let Some(name) = device_name
-                && !name.is_empty()
-            {
-                state.device_name = name.clone();
-            }
-        }
+        } => Some(PlaybackPatch::DeviceChanged {
+            is_active: *is_active,
+            device_name: device_name.clone(),
+        }),
         SoloistEvent::AuthState { .. }
         | SoloistEvent::QueueChanged { .. }
         | SoloistEvent::PlayRequestRejected { .. }
         | SoloistEvent::ActivationRejected { .. }
         | SoloistEvent::CommandResult { .. }
         | SoloistEvent::Error { .. }
-        | SoloistEvent::Unknown => {}
+        | SoloistEvent::Unknown => None,
+    }
+}
+
+pub fn apply_event_to_state(state: &mut PlaybackState, event: &SoloistEvent) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    if let Some(patch) = event_to_patch(event, state, now_ms) {
+        state.apply_patch(&patch, now_ms);
     }
 }
 
@@ -280,12 +166,16 @@ fn apply_position(state: &mut PlaybackState, pos: Option<&PositionField>, flat: 
             PositionField::Object(obj) => {
                 state.position_ms = obj.position_ms;
                 state.position_anchor_unix_ms = obj.timestamp_ms;
-                state.speed = obj.speed;
+                if obj.speed > 0.0 && obj.speed.is_finite() {
+                    state.speed = obj.speed;
+                }
             }
             PositionField::Flat(ms) => state.position_ms = *ms,
         }
     } else if let Some(ms) = flat {
         state.position_ms = ms;
+    } else {
+        // Leave existing position intact when event carries neither object nor flat ms.
     }
 }
 
@@ -293,8 +183,12 @@ fn apply_options(state: &mut PlaybackState, options: Option<&SoloistOptions>, up
     if let Some(opts) = options {
         state.shuffle = opts.shuffle;
         state.repeat = parse_repeat(&opts.repeat);
-        if update_speed {
-            state.speed = opts.playback_speed;
+        if update_speed
+            && let Some(spd) = opts.playback_speed
+            && spd > 0.0
+            && spd.is_finite()
+        {
+            state.speed = spd;
         }
     }
 }

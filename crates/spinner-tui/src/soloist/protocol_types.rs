@@ -62,8 +62,8 @@ pub struct SoloistOptions {
     pub shuffle: bool,
     #[serde(default)]
     pub repeat: String,
-    #[serde(default = "default_speed")]
-    pub playback_speed: f64,
+    #[serde(default)]
+    pub playback_speed: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -188,6 +188,26 @@ pub struct SoloistEntityItem {
     pub decorations: Option<SoloistDecorations>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SoloistQueueEntry {
+    #[serde(default)]
+    pub uid: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default, alias = "entity")]
+    pub item: Option<SoloistEntityItem>,
+    #[serde(flatten)]
+    pub flat: SoloistEntityItem,
+}
+
+impl SoloistQueueEntry {
+    pub fn into_playable_item(self) -> Option<spinner_core::model::PlayableItem> {
+        self.item
+            .and_then(SoloistEntityItem::into_playable_item)
+            .or_else(|| self.flat.into_playable_item())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SoloistEvent {
@@ -224,6 +244,10 @@ pub enum SoloistEvent {
         uri: Option<String>,
     },
     QueueChanged {
+        #[serde(default, alias = "upcoming_tracks", alias = "queue")]
+        upcoming: Vec<SoloistQueueEntry>,
+        #[serde(default, alias = "previous_tracks")]
+        previous: Vec<SoloistQueueEntry>,
         #[serde(default)]
         items: Vec<SoloistEntityItem>,
     },
